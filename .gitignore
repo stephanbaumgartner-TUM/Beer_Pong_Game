@@ -231,10 +231,15 @@ project_beer_pong/data/videos/**
 project_beer_pong/data/frames/**
 project_beer_pong/data/calibration/**
 project_beer_pong/data/task8_testsets/**
+project_beer_pong/data/landing_check/**
+project_beer_pong/data/frames_zip/**
+project_beer_pong/results/task2/sync_check/**
 project_beer_pong/models/**
 !project_beer_pong/data/**/
 !project_beer_pong/**/.gitkeep
 !project_beer_pong/**/README.md
+# Tabellen zu den geschnittenen Videos (Frame -> Originalframe) sind klein und kommen in Git.
+!project_beer_pong/data/videos/*.csv
 
 # Betriebssystem
 .DS_Store
