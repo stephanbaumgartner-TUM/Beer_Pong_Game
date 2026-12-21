@@ -1,6 +1,8 @@
-"""Finish the data set after the throws are marked: save the frames, measure the landing points, check, confirm.
+"""Step 2 of the app for task 2: save the frames, measure the landing points, check, confirm.
 
-Purpose : Tasks 2b, 2c and 2d in one run, after all throws are in data/throws.csv:
+Purpose : Tasks 2b, 2c and 2d after the throws are in data/throws.csv. This is the second page of
+          the window of task2c_mark_throws (key f or Tab there, when step 1 is finished). The page
+          shows a checklist on the left and all throws with their state on the right:
           1. Frames  : the frames of every throw that is not on the disk yet are exported from the
                        raw videos (cam1 and cam2, same frame id = same moment; task2c_extract_frames).
                        The disk space is shown before anything is written.
@@ -11,36 +13,39 @@ Purpose : Tasks 2b, 2c and 2d in one run, after all throws are in data/throws.cs
           4. Confirm : every landing point is shown. Only a point that you accept is written to
                        data/landing_positions.csv; you can also set the ball centre by hand or
                        reject the point. Each decision is stored at once.
-          A second run only does what is still missing: throws whose frames are complete are not
-          exported again, landing points that are decided are not asked again (unless the end of
-          the throw was changed).
+          Only what is still missing is done: throws whose frames are complete are not exported
+          again, landing points that are decided are not asked again (unless the end of the throw
+          was changed in step 1).
 Input   : data/throws.csv, results/task2/sync_offsets.csv and sound_events.csv, data/videos_raw/
 Output  : data/frames/trajNNN/camK/trajNNN_camK_frameFFFF.png, data/frame_times.csv,
           data/landing_positions.csv (trajectory, x_cm, y_cm),
           results/task2/landing_measurements.csv, data/landing_check/trajNNN/trajNNN_landing_point.png
-Run     : python -m src.task2_data_acquisition.task2c_finish [--traj 3 4] [--ext jpg] [--quality 95]
-          (from project_beer_pong/, in your own terminal: the script opens a window;
-           the key f in task2c_mark_throws starts the same)
+Run     : python -m src.task2_data_acquisition.task2c_finish [--only 3 4] [--ext jpg] [--quality 95]
+          (from project_beer_pong/, in your own terminal: this opens the app of task2c_mark_throws
+           with step 2 in front; the options are those of task2c_mark_throws)
 Needs   : opencv-python (the full build), numpy, scipy, ffprobe on PATH.
 
-Keys    : Enter   start / accept the landing point that is shown
-          l       start without saving the frames (landing points only)
+Keys    : Enter   do everything that is missing / accept the landing point that is shown
+          l       the same without saving the frames (landing points only)
+          v       look at all landing points again
           x       reject the landing point      a / d   previous / next frame
           r       back to the measured point    b / n   previous / next throw (no decision)
-          Esc     to the summary, there: close
-Mouse   : click into the large image: the ball centre is there (in the frame that is shown)
+          Tab     back to step 1                Esc     back to the checklist, there: quit
+Mouse   : click on Start, Accept or Reject: the same as the key that is written next to it
+          click into the large image: the ball centre is there (in the frame that is shown)
           click into the small image: show this part of the image large
+          click on a throw in the table (while the landing points are shown): go to this throw
+          click on Back at the top right (or on step 1): back to step 1
 """
 from __future__ import annotations
 
-import argparse
 import contextlib
 import io
 import shutil
 import time
-from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 import cv2
 import numpy as np
@@ -50,45 +55,68 @@ from src.common.paths import (FRAME_TIMES, FRAMES, LANDING_CAMERA, LANDING_MEASU
 from src.task2_data_acquisition import task2b_landing_position as landing_position
 from src.task2_data_acquisition import task2c_extract_frames as extract
 from src.task2_data_acquisition.task2a_sync_by_clap import load_sound_events, sync_maps_for
-from src.task2_data_acquisition.task2c_mark_throws import (BG, C_END, C_ERROR, C_NOTE, C_RELEASE, C_START, EDGE,
-                                                           MUTED, PAD, PANEL, SOFT, TEXT, TRACK, legend_image, put,
-                                                           rounded, screen_size, text_width)
+from src.task2_data_acquisition.task2c_mark_throws import (BACK_BUTTON, BG, C_END, C_ERROR, C_NOTE, C_RELEASE,
+                                                           C_START, EDGE, MUTED, PAD, PANEL, SOFT, STEPS_H, TEXT,
+                                                           TRACK, button_span, legend_image, put, rounded,
+                                                           step_spans, steps_bar, text_width)
 from src.task2_data_acquisition.task2c_ranges import Throw, check_against_landing, load_throws
 
-WINDOW = "Beer Pong - finish the data set"
 VIEW_HALF_PX = 90             # the large image shows 180 x 180 pixels of the landing camera
-HEADER_H, CAPTION_H, INFO_H = 60, 26, 62
-STATUS_COLOR = {"open": C_NOTE, "confirmed": C_START, "rejected": C_END, "failed": C_ERROR}
+HEADER_H, CAPTION_H, INFO_H = 60, 26, 106
+PARTS = ("Save the frames of all throws", "Measure the landing points", "Check everything",
+         "Confirm every landing point")
+STATUS_COLOR = {"to measure": MUTED, "open": C_NOTE, "confirmed": C_START, "rejected": C_END, "failed": C_ERROR}
+STATUS_TEXT = {"to measure": "to measure", "open": "to confirm", "confirmed": "confirmed", "rejected": "rejected",
+               "failed": "not measurable"}
+UNDECIDED = ("to measure", "open", "failed")
 
-LEGEND_START = (
-    ("START", ((("Enter",), "save the frames, then the landing points"), (("L",), "landing points only"))),
-    ("CLOSE", ((("Esc",), "close without doing anything"),)),
+LEGEND_IDLE = (
+    ("DO", ((("Enter",), "do everything that is missing"), (("L",), "the same without saving the frames"))),
+    ("LOOK", ((("V",), "look at all landing points again"),)),
+    ("STEP", ((("Tab",), "back to step 1"), (("Esc",), "quit"))),
+)
+LEGEND_WORKING = (
+    ("RUNNING", ((("Esc",), "stop; what is not finished is done again at the next start"),)),
 )
 LEGEND_REVIEW = (
     ("DECIDE", ((("Enter",), "accept this landing point"), (("X",), "reject it"))),
     ("LOOK", ((("A", "D"), "previous / next frame"), (("R",), "back to the measured point"))),
     ("BY HAND", ((("Click",), "large image: the ball centre is there"),
                  (("Click",), "small image: show this part large"))),
-    ("THROW", ((("B", "N"), "previous / next throw"), (("Esc",), "to the summary"))),
+    ("THROW", ((("B", "N"), "previous / next throw"), (("Click",), "table: go to this throw"))),
+    ("STEP", ((("Esc",), "back to the checklist"), (("Tab",), "back to step 1"))),
 )
-LEGEND_SUMMARY = (
-    ("NEXT", ((("V",), "look at the landing points again"), (("Esc", "Enter"), "close"))),
-)
+
+# result of the last check of the frames, kept while the app runs: {key of the throws: (fine, lines)}
+_checked: dict[tuple, tuple[bool, list[str]]] = {}
 
 
 class Cancelled(Exception):
-    """The window was closed or Esc was pressed while a step was running."""
+    """Esc was pressed while something was running or while the landing points were shown."""
+
+
+class Leave(Exception):
+    """The page is left: target "mark" (back to step 1) or "quit" (the window was closed)."""
+
+    def __init__(self, target: str):
+        super().__init__(target)
+        self.target = target
 
 
 def rel(path) -> str:
     return path.relative_to(PROJECT_ROOT).as_posix()
 
 
+def many(count: int, word: str) -> str:
+    """Number and word: "1 throw", "3 throws"."""
+    return f"{count} {word}" + ("" if count == 1 else "s")
+
+
 # --------------------------------------------------------------------------- state
 @dataclass
 class Step:
     title: str
-    state: str = "waiting"           # waiting, running, done, problem, skipped
+    state: str = "waiting"           # waiting, running, done, problem
     lines: list[str] = field(default_factory=list)
     progress: float | None = None
 
@@ -97,11 +125,12 @@ class Step:
 class Point:
     """The landing point of one throw as far as it is known."""
     throw: Throw
-    status: str                      # open, confirmed, rejected, failed (image not readable, sheet not found)
+    status: str                      # to measure, open, confirmed, rejected, failed (image not readable, no sheet)
     x_cm: float | None = None
     y_cm: float | None = None
     method: str = ""
     notes: list[str] = field(default_factory=list)
+    click: tuple[int, float, float] | None = None       # ball centre set by hand: (frame, u, v) of the landing camera
 
     @property
     def text(self) -> str:
@@ -127,23 +156,25 @@ class Measurer:
         return landing_position.measure(self.readers[m.video], m, throw.end, self.events[m.video])
 
 
-def known_point(throw: Throw, measurements: dict, positions: dict) -> Point | None:
-    """The stored decision for a throw, None if its landing point has to be measured (again)."""
+def known_point(throw: Throw, measurements: dict, positions: dict) -> Point:
+    """What is stored about the landing point of a throw; status "to measure" if it has to be measured (again)."""
     row = measurements.get(throw.trajectory)
     position = positions.get(throw.trajectory)
     if row is None:
         if position is None:
-            return None
+            return Point(throw, "to measure")
         return Point(throw, "confirmed", position[0], position[1], "entered by hand",
                      [f"value of {LANDING_POSITIONS.name} that was not measured here"])
     if int(row["end_frame_cam1"]) != throw.end:
-        return None                                         # the end of the throw was marked anew
+        return Point(throw, "to measure")                   # the end of the throw was marked anew
+    value = (round(float(row["x_cm"]), 1), round(float(row["y_cm"]), 1)) if row["x_cm"] else (None, None)
+    click = None
+    if row["method"] == "click" and row["u_px"]:
+        click = (int(round(float(row["frame_landing"]))), float(row["u_px"]), float(row["v_px"]))
     if row["status"] == "confirmed" and position is not None:
-        return Point(throw, "confirmed", position[0], position[1], row["method"])
-    if row["status"] == "rejected":
-        value = (float(row["x_cm"]), float(row["y_cm"])) if row["x_cm"] else (None, None)
-        return Point(throw, "rejected", value[0], value[1], row["method"])
-    return None
+        return Point(throw, "confirmed", position[0], position[1], row["method"], click=click)
+    status = "rejected" if row["status"] == "rejected" else "open"
+    return Point(throw, status, value[0], value[1], row["method"], click=click)
 
 
 def point_of(throw: Throw, landing, status: str = "open") -> Point:
@@ -151,7 +182,24 @@ def point_of(throw: Throw, landing, status: str = "open") -> Point:
         return Point(throw, "failed", notes=[landing_position.describe(None)])
     if not landing.found:
         return Point(throw, status, method="none", notes=landing.notes())
-    return Point(throw, status, round(landing.x_cm, 1), round(landing.y_cm, 1), landing.method, landing.notes())
+    click = (int(round(landing.frame)), landing.u, landing.v) if landing.method == "click" else None
+    return Point(throw, status, round(landing.x_cm, 1), round(landing.y_cm, 1), landing.method, landing.notes(),
+                 click)
+
+
+def incomplete(throws: list[Throw]) -> list[Throw]:
+    """Throws whose frames or frame_times.csv rows are not complete on the disk."""
+    times = extract.load_frame_times()
+    return [t for t in throws if extract.throw_problems(t, times)[0]]
+
+
+def survey(only: list[int] | None) -> tuple[list[Throw], list[Throw], list[Point]]:
+    """What there is: (throws, throws whose frames are not complete on the disk, landing points)."""
+    throws = load_throws()
+    if only:
+        throws = [t for t in throws if t.trajectory in set(only)]
+    measurements, positions = landing_position.load_measurements(), landing_position.load_positions()
+    return throws, incomplete(throws), [known_point(t, measurements, positions) for t in throws]
 
 
 # --------------------------------------------------------------------------- drawing
@@ -172,6 +220,19 @@ def clipped(text: str, size: int, width: int) -> str:
     return text + " ..."
 
 
+def wrapped(text: str, size: int, width: int) -> list[str]:
+    """The text in lines that are not wider than `width` pixels, broken at the spaces."""
+    lines, line = [], ""
+    for word in text.split(" "):
+        longer = f"{line} {word}" if line else word
+        if line and text_width(longer, size) > width:
+            lines.append(line)
+            line = word
+        else:
+            line = longer
+    return lines + [line]
+
+
 def bar(img: np.ndarray, x0: int, y: int, x1: int, share: float, color) -> None:
     rounded(img, x0, y, x1, y + 8, TRACK, 4)
     if share > 0:
@@ -183,124 +244,216 @@ def legend_band(width: int, legend: tuple) -> np.ndarray:
     return legend_image(width, legend)
 
 
-def steps_image(size: tuple[int, int], subtitle: str, steps: list[Step], status: str, status_color,
-                legend) -> np.ndarray:
-    """The four steps with their state, below them one line that says what to do."""
-    width, height = size
-    img = np.full((height, width, 3), BG, np.uint8)
-    put(img, "FINISH THE DATA SET", PAD, 40, 22, TEXT, 700)
-    put(img, subtitle, width - PAD, 40, 14, MUTED, align="right")
-    cv2.line(img, (PAD, HEADER_H), (width - PAD, HEADER_H), EDGE, 1)
-    y = HEADER_H + 44
-    colors = {"waiting": MUTED, "running": C_RELEASE, "done": C_START, "problem": C_ERROR, "skipped": MUTED}
+@lru_cache(maxsize=4)
+def frame_rate(video_cam1: str) -> float:
+    return next(iter(sync_maps_for(video_cam1).values())).fps_cam1
+
+
+def throws_table(img: np.ndarray, x0: int, y0: int, x1: int, y1: int, points: list[Point], saved: set[int],
+                 current: int | None = None) -> list[tuple[int, int, int]]:
+    """All throws with the state of their frames and of their landing point.
+
+    saved: trajectories whose frames are on the disk completely. current: index of the row to highlight.
+    Returns the rows that were drawn as (upper edge, lower edge, index), for clicks.
+    """
+    columns = [("THROW", 76), ("CAM1 FRAMES", 150), ("LENGTH", 84), ("FRAMES", 110), ("LANDING POINT", 200),
+               ("STATE", 126)]
+    for name in ("CAM1 FRAMES", "LENGTH"):                  # a narrow window shows fewer columns
+        if sum(width for _, width in columns) > x1 - x0:
+            columns = [c for c in columns if c[0] != name]
+    stretch = float(np.clip((x1 - x0) / sum(width for _, width in columns), 1.0, 1.5))
+    starts = [x0 + int(stretch * sum(width for _, width in columns[:k])) for k in range(len(columns))]
+    x = put(img, "THROWS", x0, y0 + 10, 11, MUTED, 700)
+    put(img, f"{len(points)} marked   |   {len(saved & {p.throw.trajectory for p in points})} with frames   |   "
+             f"{sum(p.status == 'confirmed' for p in points)} landing points confirmed", x + 14, y0 + 10, 12, MUTED)
+    for (name, _), x in zip(columns, starts):
+        put(img, name, x, y0 + 40, 11, MUTED, 700)
+    cv2.line(img, (x0, y0 + 48), (x1, y0 + 48), EDGE, 1)
+    top = y0 + 54
+    row_h = int(np.clip((y1 - top) / max(1, len(points)), 17, 26))
+    visible = max(1, (y1 - top) // row_h)
+    first = 0
+    if len(points) > visible:                               # not all rows fit: show those around the current one
+        visible = max(1, visible - 1)
+        first = int(np.clip((current or 0) - visible // 2, 0, len(points) - visible))
+    size = 13 if row_h >= 20 else 12
+    hits = []
+    for n, point in enumerate(points[first:first + visible]):
+        index, y = first + n, top + n * row_h
+        base = y + row_h // 2 + 5
+        if index == current:
+            rounded(img, x0 - 8, y, x1, y + row_h - 1, TRACK, 4)
+        throw = point.throw
+        color = STATUS_COLOR[point.status]
+        for (name, _), x in zip(columns, starts):
+            if name == "THROW":
+                put(img, f"{throw.trajectory:03d}", x, base, size, TEXT, 600)
+            elif name == "CAM1 FRAMES":
+                put(img, f"{throw.start} - {throw.end}", x, base, size, SOFT)
+            elif name == "LENGTH":
+                put(img, f"{throw.frames / frame_rate(throw.video_cam1):.2f} s", x, base, size, SOFT)
+            elif name == "FRAMES":
+                on_disk = throw.trajectory in saved
+                cv2.circle(img, (x + 5, base - 5), 4, C_START if on_disk else MUTED, -1 if on_disk else 1, cv2.LINE_AA)
+                put(img, f"2 x {throw.frames}" if on_disk else "not saved", x + 16, base, size,
+                    SOFT if on_disk else MUTED)
+            elif name == "LANDING POINT":
+                put(img, "-" if point.x_cm is None else f"x {point.x_cm:+5.1f}   y {point.y_cm:+5.1f} cm", x, base,
+                    size, TEXT if point.status == "confirmed" else SOFT if point.x_cm is not None else MUTED)
+            else:
+                cv2.circle(img, (x + 5, base - 5), 4, color, -1, cv2.LINE_AA)
+                put(img, STATUS_TEXT[point.status] + (" !" if point.notes and point.status == "open" else ""),
+                    x + 16, base, size, color)
+        hits.append((y, y + row_h, index))
+    if len(points) > visible:
+        put(img, f"rows {first + 1} to {first + visible} of {len(points)}", x0, top + visible * row_h + 15, 12, MUTED)
+    return hits
+
+
+class View:
+    """Step 2 in the window of the app: its size, the keys and the mouse."""
+
+    def __init__(self, window: str, size: tuple[int, int]) -> None:
+        self.window, (self.width, total) = window, size
+        self.height = total - STEPS_H                       # the page below the bar with the two steps
+        self.note = ""                                      # text at the right end of that bar
+        legend = legend_band(self.width, LEGEND_REVIEW)
+        room = self.height - HEADER_H - CAPTION_H - INFO_H - legend.shape[0]
+        zoom = int(np.clip(room // (2 * VIEW_HALF_PX), 2, 6))
+        while zoom > 2 and 2 * VIEW_HALF_PX * zoom * (1 + 9 / 16) + 3 * PAD > self.width:
+            zoom -= 1
+        self.zoom = zoom
+        self.large = 2 * VIEW_HALF_PX * zoom                # side of the large image
+        self.small = int(round(self.large * 9 / 16))        # room for the whole landing camera image
+        self.images = self.small + self.large + 3 * PAD     # width of the part with the two images
+        self.split = int(np.clip(self.width * 0.42, 480, 900))   # width of the checklist
+        self.click = None                                   # last click on the page: (x, y)
+        self.to_step1 = False                               # step 1 was clicked in the bar at the top
+        self.hits = []                                      # rows of the table: (upper edge, lower edge, index)
+        self.buttons = {}                                   # buttons on the page: key that they stand for -> box
+        cv2.setMouseCallback(window, self._mouse)
+
+    def _mouse(self, event, x, y, flags, _) -> None:
+        if event != cv2.EVENT_LBUTTONDOWN:
+            return
+        if y < STEPS_H:                                     # step 1 or the button Back in the bar
+            self.to_step1 = step_spans()[0][0] <= x < step_spans()[0][1] \
+                or button_span(self.width, BACK_BUTTON)[0] <= x
+        else:
+            self.click = (x, y - STEPS_H)
+
+    def show(self, page: np.ndarray) -> None:
+        cv2.imshow(self.window, np.vstack([steps_bar(self.width, 2, True, True, self.note, BACK_BUTTON), page]))
+
+    def key(self, wait_ms: int = 30, working: bool = False) -> int:
+        """Key that was pressed (lower case), 255 for none. Tab and a click on step 1 leave the page."""
+        key = cv2.waitKey(wait_ms) & 0xFF
+        if cv2.getWindowProperty(self.window, cv2.WND_PROP_VISIBLE) < 1:
+            raise Leave("quit")
+        if working:                                         # not while something is running
+            self.to_step1 = False
+        elif key == 9 or self.to_step1:
+            raise Leave("mark")
+        return key + 32 if ord("A") <= key <= ord("Z") else key
+
+    def working(self, page: np.ndarray) -> None:
+        """Show something that is running; Esc stops it."""
+        self.show(page)
+        if self.key(1, working=True) == 27:
+            raise Cancelled()
+
+    def button(self, img: np.ndarray, label: str, key: int, x0: int, y: int, primary: bool = True) -> int:
+        """Draw a button that starts at x0 and stands for a key; returns its right end."""
+        x1 = x0 + text_width(label, 14, 700) + 32
+        rounded(img, x0, y, x1, y + 30, C_START if primary else TRACK, 7)
+        put(img, label, (x0 + x1) // 2, y + 20, 14, BG if primary else TEXT, 700, "center")
+        self.buttons[key] = (x0, y, x1, y + 30)
+        return x1
+
+    def clicked_button(self) -> int | None:
+        """The key of the button that was clicked, None if the last click was somewhere else (it is kept then)."""
+        if self.click is None:
+            return None
+        x, y = self.click
+        key = next((k for k, (x0, y0, x1, y1) in self.buttons.items() if x0 <= x < x1 and y0 <= y < y1), None)
+        if key is not None:
+            self.click = None
+        return key
+
+
+def checklist_image(view: View, steps: list[Step], points: list[Point], saved: set[int], status: str,
+                    status_color, legend, start: str = "") -> np.ndarray:
+    """The page of step 2: the checklist on the left, all throws on the right, below one line that says what to do.
+
+    start: label of a button at the end of that line that stands for the key Enter.
+    """
+    img = np.full((view.height, view.width, 3), BG, np.uint8)
+    view.buttons = {}
+    put(img, "CHECKLIST", PAD, 30, 11, MUTED, 700)
+    y = 78
+    colors = {"waiting": MUTED, "running": C_RELEASE, "done": C_START, "problem": C_ERROR}
     for number, step in enumerate(steps, 1):
         color = colors[step.state]
-        centre = (PAD + 20, y - 7)
-        if step.state == "waiting" or step.state == "skipped":
-            cv2.circle(img, centre, 15, color, 2, cv2.LINE_AA)
-            put(img, str(number), centre[0], y - 1, 15, color, 700, "center")
+        centre = (PAD + 15, y - 7)
+        if step.state == "waiting":
+            cv2.circle(img, centre, 14, color, 2, cv2.LINE_AA)
+            put(img, str(number), centre[0], y - 1, 14, color, 700, "center")
         else:
-            cv2.circle(img, centre, 15, color, -1, cv2.LINE_AA)
+            cv2.circle(img, centre, 14, color, -1, cv2.LINE_AA)
             if step.state == "done":                        # a tick
                 cv2.polylines(img, [np.array([(centre[0] - 7, centre[1]), (centre[0] - 2, centre[1] + 5),
                                               (centre[0] + 7, centre[1] - 5)], np.int32)], False, BG, 3, cv2.LINE_AA)
             else:
-                put(img, "!" if step.state == "problem" else str(number), centre[0], y - 1, 15, BG, 700, "center")
-        x = PAD + 52
-        put(img, step.title, x, y, 18, TEXT if step.state != "skipped" else MUTED, 600)
-        if step.state == "skipped":
-            put(img, "left out", x + text_width(step.title, 18, 600) + 14, y, 14, MUTED)
-        y += 12
-        for line in step.lines[:5]:
+                put(img, "!" if step.state == "problem" else str(number), centre[0], y - 1, 14, BG, 700, "center")
+        x = PAD + 46
+        put(img, step.title, x, y, 18, TEXT, 600)
+        y += 10
+        rows = [(part, line.startswith(("PROBLEM", "ERROR", "NOTE")))
+                for line in step.lines for part in wrapped(line, 14, view.split - x - PAD)]
+        for part, problem in rows[:9]:
             y += 22
-            problem = line.startswith(("PROBLEM", "ERROR", "NOTE"))
-            put(img, clipped(line, 14, width - x - PAD), x, y, 14, C_NOTE if problem else SOFT)
-        if len(step.lines) > 5:
+            put(img, part, x, y, 14, C_NOTE if problem else SOFT)
+        if len(rows) > 9:
             y += 22
-            put(img, f"... and {len(step.lines) - 5} more lines in the terminal window", x, y, 14, MUTED)
+            put(img, "... more in the terminal window", x, y, 14, MUTED)
         if step.progress is not None:
             y += 14
-            bar(img, x, y, width - PAD - 60, step.progress, color)
-            put(img, f"{100 * step.progress:.0f} %", width - PAD, y + 9, 13, SOFT, align="right")
+            bar(img, x, y, view.split - PAD - 60, step.progress, color)
+            put(img, f"{100 * step.progress:.0f} %", view.split - PAD, y + 9, 13, SOFT, align="right")
         y += 40
-    bottom = legend_band(width, legend)
-    y0 = height - bottom.shape[0] - 40
-    rounded(img, PAD, y0, width - PAD, y0 + 32, PANEL, 6)
-    cv2.circle(img, (PAD + 16, y0 + 16), 4, status_color, -1, cv2.LINE_AA)
-    put(img, clipped(status, 14, width - 2 * PAD - 40), PAD + 30, y0 + 21, 14, status_color)
-    img[height - bottom.shape[0]:] = bottom
+    bottom = legend_band(view.width, legend)
+    y0 = view.height - bottom.shape[0] - 40
+    cv2.line(img, (view.split, 16), (view.split, y0 - 12), EDGE, 1)
+    view.hits = []
+    throws_table(img, view.split + 2 * PAD, 20, view.width - PAD, y0 - 12, points, saved)
+    rounded(img, PAD, y0 - 5, view.width - PAD, y0 + 35, PANEL, 6)
+    x = view.button(img, start, 13, PAD + 5, y0) + 4 if start else PAD
+    cv2.circle(img, (x + 16, y0 + 16), 4, status_color, -1, cv2.LINE_AA)
+    put(img, clipped(status, 14, view.width - PAD - x - 40), x + 30, y0 + 21, 14, status_color)
+    img[view.height - bottom.shape[0]:] = bottom
     return img
 
 
-class Screen:
-    """The window: one size for all views, 1 image pixel = 1 screen pixel."""
-
-    def __init__(self) -> None:
-        screen = screen_size()
-        zoom = int(np.clip(((screen[1] if screen else 1000) - 330) // (2 * VIEW_HALF_PX), 2, 5))
-        self.zoom = zoom
-        self.view = 2 * VIEW_HALF_PX * zoom                 # side of the large image
-        self.small = int(round(self.view * 9 / 16))         # width of the whole landing camera image
-        self.width = self.small + self.view + 3 * PAD
-        self.review_legend = legend_band(self.width, LEGEND_REVIEW)
-        self.height = HEADER_H + CAPTION_H + self.view + INFO_H + self.review_legend.shape[0]
-        self.click = None                                   # last click: (x, y) in the window
-        self.opened = False
-
-    @property
-    def size(self) -> tuple[int, int]:
-        return self.width, self.height
-
-    def show(self, img: np.ndarray) -> None:
-        if not self.opened:
-            cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO | cv2.WINDOW_GUI_NORMAL)
-            cv2.imshow(WINDOW, img)
-            cv2.resizeWindow(WINDOW, img.shape[1], img.shape[0])
-            screen = screen_size()
-            cv2.moveWindow(WINDOW, max(0, (screen[0] - img.shape[1]) // 2) if screen else 0, 0)
-            cv2.setMouseCallback(WINDOW, self._mouse)
-            self.opened = True
-        else:
-            cv2.imshow(WINDOW, img)
-
-    def _mouse(self, event, x, y, flags, _) -> None:
-        if event == cv2.EVENT_LBUTTONDOWN:
-            self.click = (x, y)
-
-    def key(self, wait_ms: int = 30) -> int:
-        """Key that was pressed (lower case), 255 for none, 27 also if the window was closed."""
-        key = cv2.waitKey(wait_ms) & 0xFF
-        if cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:
-            return 27
-        return key + 32 if ord("A") <= key <= ord("Z") else key
-
-    def working(self, img: np.ndarray) -> None:
-        """Show a step that is running; Esc or closing the window stops it."""
-        self.show(img)
-        if self.key(1) == 27:
-            raise Cancelled()
-
-
-# --------------------------------------------------------------------------- steps 1 to 3
-def incomplete(throws: list[Throw]) -> list[Throw]:
-    """Throws whose frames or frame_times.csv rows are not complete on the disk."""
-    times = extract.load_frame_times()
-    return [t for t in throws if extract.throw_problems(t, times)[0]]
+# --------------------------------------------------------------------------- frames and checks
+@lru_cache(maxsize=4)
+def image_bytes(quality: int) -> dict:
+    """Mean size of one image by (camera, format); measured once on a few frames of the recording."""
+    return extract.image_sizes(load_throws(), quality, report=False)[0]
 
 
 def frames_plan(todo: list[Throw], ext: str, quality: int) -> list[str]:
     """What saving the frames of these throws needs: lines for the window."""
-    per_image, _ = extract.image_sizes(todo, quality, report=False)
+    per_image = image_bytes(quality)
     count = sum(t.frames for t in todo)
     size = {e: count * (per_image[1, e] + per_image[2, e]) for e in extract.IMAGE_EXTENSIONS}
     FRAMES.mkdir(parents=True, exist_ok=True)
     free = shutil.disk_usage(FRAMES).free
     other = "jpg" if ext == "png" else "png"
     kind = {"png": "PNG, lossless", "jpg": f"JPG, quality {quality}"}
-    lines = [f"{len(todo)} throws to save: {2 * count} images, about {size[ext] / 1e9:.1f} GB ({kind[ext]}), "
+    lines = [f"{many(len(todo), 'throw')} to save: {2 * count} images, about {size[ext] / 1e9:.1f} GB ({kind[ext]}), "
              f"{free / 1e9:.0f} GB free on the disk",
              f"as {kind[other].split(',')[0]} it would be about {size[other] / 1e9:.1f} GB "
-             f"(start with --ext {other} for that)"]
+             f"(start the app with --ext {other} for that)"]
     if size[ext] > 0.95 * free:
         lines.append("PROBLEM: not enough room on the disk")
     return lines
@@ -336,34 +489,13 @@ def quiet(function, *args):
     return result, [line.strip() for line in text.replace("\r", "\n").split("\n") if line.strip()]
 
 
-def frame_lines(throws: list[Throw], frames: bool) -> tuple[bool, list[str]]:
-    """Step 3, the exported frames: (everything fine, lines for the window)."""
-    lines, fine = [], True
-    if frames:
-        ok, printed = quiet(extract.verify, throws)
-        if ok:
-            lines += [line for line in printed if line.startswith(("spot check", "ok:"))]
-        else:
-            fine = False
-            start = printed.index("PROBLEMS:") + 1 if "PROBLEMS:" in printed else 0
-            lines += [f"PROBLEM frames: {line}" for line in printed[start:]]
-    else:
-        left = incomplete(throws)
-        lines.append("NOTE the frames were left out now: " + (f"{len(left)} of {len(throws)} throws are not "
-                     "saved yet" if left else "all throws are on the disk"))
-    return fine, lines
-
-
-def point_lines(points: list[Point]) -> list[str]:
-    """Step 3, the landing points: how many there are to look at."""
-    counts = {s: sum(p.status == s for p in points) for s in STATUS_COLOR}
-    lines = [f"landing points: {counts['confirmed']} confirmed, {counts['open']} to look at, "
-             f"{counts['rejected']} rejected" + (f", {counts['failed']} not measurable" if counts["failed"] else "")]
-    noted = [p for p in points if p.status == "open" and p.notes]
-    if noted:
-        lines.append("NOTE look closely at throw " + ", ".join(f"{p.throw.trajectory:03d}" for p in noted[:12])
-                     + (" ..." if len(noted) > 12 else ""))
-    return lines
+def frame_check(throws: list[Throw]) -> tuple[bool, list[str]]:
+    """The exported frames against names, counts, frame_times.csv and the raw videos: (fine, lines for the window)."""
+    ok, printed = quiet(extract.verify, throws)
+    if ok:
+        return True, [line for line in printed if line.startswith(("spot check", "ok:"))]
+    start = printed.index("PROBLEMS:") + 1 if "PROBLEMS:" in printed else 0
+    return False, [f"PROBLEM frames: {line}" for line in printed[start:]]
 
 
 def table_lines() -> tuple[bool, list[str]]:
@@ -374,54 +506,121 @@ def table_lines() -> tuple[bool, list[str]]:
     return True, [f"{THROWS.name} and {LANDING_POSITIONS.name}: same throws, no gaps, no duplicates"]
 
 
-# --------------------------------------------------------------------------- step 4
-def overview_scale(screen: Screen, landing) -> float:
+def checklist(throws: list[Throw], todo: list[Throw], points: list[Point], checked, ext: str, quality: int,
+              whole: bool, export_failed: bool = False) -> list[Step]:
+    """The four parts of step 2 with what is done and what is missing.
+
+    checked: result of the last check of these frames, (fine, lines) or None.
+    whole: all throws of throws.csv are shown (then the two tables are compared as well).
+    export_failed: the last export in this session was not complete.
+    """
+    count = len(throws)
+    frames = Step(PARTS[0], "problem" if todo and export_failed else "waiting" if todo else "done",
+                  [f"{count - len(todo)} of {count} throws are on the disk completely"
+                   + ("" if todo else f", frame times in {rel(FRAME_TIMES)}")])
+    if todo:
+        frames.lines += frames_plan(todo, ext, quality)
+        if export_failed:
+            frames.lines.append("PROBLEM: the last export was not complete, see the terminal window")
+
+    missing = sum(p.status == "to measure" for p in points)
+    without = [p.throw.trajectory for p in points if p.status in ("open", "failed") and p.x_cm is None]
+    measure = Step(PARTS[1], "waiting" if missing else "problem" if without else "done",
+                   [f"{count - missing} of {count} throws measured"
+                    + (f", {missing} to measure (about 1.5 s each)" if missing
+                       else f", details in {rel(LANDING_MEASUREMENTS)}")])
+    if without:
+        measure.lines.append("NOTE no landing point found for throw " + ", ".join(f"{t:03d}" for t in without[:12])
+                             + ": set it by hand when the landing points are shown")
+
+    if todo:
+        check = Step(PARTS[2], lines=["image counts and names, frame_times.csv, some images against the raw videos: "
+                                      "when the frames of all throws are saved"])
+    elif checked is None:
+        check = Step(PARTS[2], lines=["image counts and names, frame_times.csv, some images against the raw videos: "
+                                      "not checked since the app was started"])
+    else:
+        check = Step(PARTS[2], "done" if checked[0] else "problem", list(checked[1]))
+
+    counts = {s: sum(p.status == s for p in points) for s in STATUS_COLOR}
+    undecided = sum(counts[s] for s in UNDECIDED)
+    confirm = Step(PARTS[3], lines=[f"{counts['confirmed']} of {count} landing points confirmed and written to "
+                                    f"{rel(LANDING_POSITIONS)}"])
+    if undecided:
+        confirm.lines.append(f"{many(undecided, 'landing point')} not decided yet: each one is shown, only what "
+                             "you accept is written")
+        noted = [p for p in points if p.status == "open" and p.notes]
+        if noted:
+            confirm.lines.append("NOTE look closely at throw " + ", ".join(
+                f"{p.throw.trajectory:03d}" for p in noted[:12]) + (" ..." if len(noted) > 12 else ""))
+    if counts["rejected"]:
+        confirm.lines.append("NOTE rejected, so without a landing point: throw " + ", ".join(
+            f"{p.throw.trajectory:03d}" for p in points if p.status == "rejected"))
+    fine = True
+    if not undecided and whole:
+        fine, lines = table_lines()
+        confirm.lines += lines
+    confirm.state = "waiting" if undecided else "done" if fine and not counts["rejected"] else "problem"
+    return [frames, measure, check, confirm]
+
+
+# --------------------------------------------------------------------------- one landing point
+def overview_scale(view: View, landing) -> float:
     """Image pixels of the landing camera per window pixel of the small image."""
     height, width = next(iter(landing.frames.values())).shape[:2]
-    return max(width / screen.small, height / screen.view)
+    return max(width / view.small, height / view.large)
 
 
-def review_image(screen: Screen, point: Point, number: int, total: int, landing, frame: int | None,
+def review_image(view: View, points: list[Point], saved: set[int], index: int, landing, frame: int | None,
                  centre, message: str, loading: bool = False) -> np.ndarray:
-    """One landing point: the whole image, the surroundings of the point enlarged, the numbers."""
-    img = np.full((screen.height, screen.width, 3), BG, np.uint8)
+    """One landing point: the whole image, the surroundings of the point enlarged, the numbers; beside it all throws."""
+    img = np.full((view.height, view.width, 3), BG, np.uint8)
+    view.buttons = {}
+    point = points[index]
+    table = view.width - view.images >= 300                 # room for the table of the throws
+    right = view.images if table else view.width
     x = pill(img, f"THROW {point.throw.trajectory:03d}", PAD, 16, TEXT, 15)
-    x = put(img, f"landing point {number} of {total}", x + 16, 38, 14, MUTED)
-    pill(img, point.status.upper(), x + 16, 17, STATUS_COLOR[point.status])
+    x = put(img, f"landing point {index + 1} of {len(points)}", x + 16, 38, 14, MUTED)
+    pill(img, STATUS_TEXT[point.status].upper(), x + 16, 17, STATUS_COLOR[point.status])
     shown = landing is not None and landing.found
     value = f"x {landing.x_cm:+.1f} cm    y {landing.y_cm:+.1f} cm" if shown else "" if loading else "no landing point"
-    put(img, value, screen.width - PAD, 42, 24, TEXT if shown else C_NOTE, 700, "right")
+    put(img, value, right - PAD, 42, 24, TEXT if shown else C_NOTE, 700, "right")
 
     top = HEADER_H + CAPTION_H
-    x_view = 2 * PAD + screen.small
+    x_view = 2 * PAD + view.small
+    room = right - 2 * PAD
     if loading:
         put(img, "reading the landing camera ...", PAD, top + 40, 16, SOFT)
     elif landing is None:
-        put(img, "The landing camera image cannot be read or the chessboard is not found for this throw.",
-            PAD, top + 40, 16, C_ERROR)
-        put(img, "Check the end of the throw in the viewer, or reject the point (X).", PAD, top + 68, 14, SOFT)
+        put(img, clipped("The landing camera image cannot be read or the chessboard is not found for this throw.",
+                         16, room), PAD, top + 40, 16, C_ERROR)
+        put(img, "Check the end of the throw in step 1 (Tab), or reject the point (X).", PAD, top + 68, 14, SOFT)
     else:
         contact = f"contact at frame {landing.frame:.2f}" if landing.found else "no contact found"
-        put(img, f"landing camera   frame {frame}   ({contact})", PAD, top - 8, 13, MUTED)
-        x = put(img, f"enlarged {screen.zoom} x      ", x_view, top - 8, 13, MUTED)
+        put(img, clipped(f"landing camera   frame {frame}   ({contact})", 13, view.small), PAD, top - 8, 13, MUTED)
+        x = put(img, f"enlarged {view.zoom} x      ", x_view, top - 8, 13, MUTED)
         for color, text in ((C_START, "ball at the contact"), (C_RELEASE, "ball centres before"),
                             (landing_position.BLUE, "and after the contact")):
-            cv2.circle(img, (x + 5, top - 13), 4, color, -1, cv2.LINE_AA)
-            x = put(img, text + "     ", x + 15, top - 8, 13, MUTED)
-        scale = overview_scale(screen, landing)
+            if x + 15 + text_width(text, 13) <= x_view + view.large:
+                cv2.circle(img, (x + 5, top - 13), 4, color, -1, cv2.LINE_AA)
+                x = put(img, text + "     ", x + 15, top - 8, 13, MUTED)
+        scale = overview_scale(view, landing)
         whole = landing_position.draw_overview(landing, frame, int(landing.frames[frame].shape[0] / scale))
-        whole = whole[:screen.view, :screen.small]
+        whole = whole[:view.large, :view.small]
         img[top:top + whole.shape[0], PAD:PAD + whole.shape[1]] = whole
-        img[top:top + screen.view, x_view:x_view + screen.view] = landing_position.draw_view(
-            landing, frame, VIEW_HALF_PX, screen.zoom, centre)
+        img[top:top + view.large, x_view:x_view + view.large] = landing_position.draw_view(
+            landing, frame, VIEW_HALF_PX, view.zoom, centre)
         x0, y0 = landing_position.view_corner(landing, VIEW_HALF_PX, centre)      # frame of the large image
         cv2.rectangle(img, (PAD + int(x0 / scale), top + int(y0 / scale)),
                       (PAD + int((x0 + 2 * VIEW_HALF_PX) / scale), top + int((y0 + 2 * VIEW_HALF_PX) / scale)),
                       TEXT, 1, cv2.LINE_AA)
 
-    y = top + screen.view + 24
+    y = top + view.large + 24
+    if not loading:                                         # the two decisions as buttons, below the large image
+        x = view.button(img, "Accept  (Enter)", 13, x_view, y + 40, primary=landing is not None and landing.found)
+        view.button(img, "Reject  (X)", ord("x"), x + 10, y + 40, primary=False)
     if message:
-        put(img, message, PAD, y, 14, C_ERROR)
+        put(img, clipped(message, 14, room), PAD, y, 14, C_ERROR)
     elif loading:
         pass
     elif landing is not None and landing.found:
@@ -431,56 +630,76 @@ def review_image(screen: Screen, point: Point, number: int, total: int, landing,
                "sound": "moment of the contact from the impact sound", "click": "set by hand"}[landing.method]
         put(img, clipped(f"{how}:  cam1 frame {landing.frame_cam1:.2f}   |   {sound}   |   marked end "
                          f"{landing.end_frame_cam1}   |   ball centre moved {landing.height_correction_cm:.2f} cm "
-                         "for its height", 14, screen.width - 2 * PAD), PAD, y, 14, SOFT)
+                         "for its height", 14, room), PAD, y, 14, SOFT)
     notes = [] if loading else landing.notes() if landing is not None else point.notes
     if notes:
-        put(img, clipped("Look closely:  " + ";  ".join(notes), 14, screen.width - 2 * PAD), PAD, y + 24, 14, C_NOTE)
-    elif landing is not None:
-        put(img, "Nothing special. Accept the point with Enter if the cross sits in the middle of the ball "
-                 "at the first contact.", PAD, y + 24, 14, C_START)
-    img[screen.height - screen.review_legend.shape[0]:] = screen.review_legend
+        put(img, clipped("Look closely:  " + ";  ".join(notes), 14, room), PAD, y + 24, 14, C_NOTE)
+    elif landing is not None and not loading:
+        put(img, clipped("Nothing special. Accept the point with Enter if the cross sits in the middle of the ball "
+                         "at the first contact.", 14, room), PAD, y + 24, 14, C_START)
+    legend = legend_band(view.width, LEGEND_REVIEW)
+    view.hits = []
+    if table:
+        cv2.line(img, (view.images, 16), (view.images, view.height - legend.shape[0] - 12), EDGE, 1)
+        view.hits = throws_table(img, view.images + 2 * PAD, 20, view.width - PAD,
+                                 view.height - legend.shape[0] - 12, points, saved, index)
+    img[view.height - legend.shape[0]:] = legend
     return img
 
 
-def review(screen: Screen, points: list[Point], measurer: Measurer) -> None:
-    """Show the landing points one after the other and store every decision."""
-    if not points:
-        return
-    waiting = [n for n, p in enumerate(points) if p.status in ("open", "failed")]
-    index = waiting[0] if waiting else 0
-    loaded, measured, shown, frame, centre, message = None, None, None, None, None, ""
+def review(view: View, points: list[Point], saved: set[int], measurer: Measurer, look: bool = False) -> None:
+    """Show the landing points one after the other and store every decision. Esc ends it (Cancelled).
 
-    def following(start: int) -> int | None:
-        """The next throw after `start` that is not decided yet."""
-        order = list(range(start + 1, len(points))) + list(range(0, start))
-        return next((n for n in order if points[n].status in ("open", "failed")), None)
+    look: start at the first throw and go through all of them, not only through those that are not decided.
+    """
+    waiting = [n for n, p in enumerate(points) if p.status in UNDECIDED]
+    index = 0 if look or not waiting else waiting[0]
+    loaded, measured, shown, frame, centre, message, drawn = None, None, None, None, None, "", None
+
+    def following(after: int) -> int | None:
+        """The next throw after `after` that is not decided yet; with `look` simply the next throw."""
+        order = list(range(after + 1, len(points))) + list(range(0, after))
+        target = next((n for n in order if points[n].status in UNDECIDED), None)
+        return after + 1 if target is None and look and after + 1 < len(points) else target
 
     while True:
         point = points[index]
         if loaded != index:                                 # measure this throw (again): the images are needed
-            screen.show(review_image(screen, point, index + 1, len(points), None, None, None, "", loading=True))
-            cv2.waitKey(1)
+            view.show(review_image(view, points, saved, index, None, None, None, "", loading=True))
+            view.key(1, working=True)
             measured = measurer.measure(point.throw)
+            if point.status == "to measure":                # not measured before: store it as open
+                landing_position.store(point.throw.trajectory, measured, "open")
+                points[index] = point = point_of(point.throw, measured)
             shown, centre, message, loaded = measured, None, "", index
-            frame = measured.nearest_frame if measured is not None else None
-            screen.click = None
-        screen.show(review_image(screen, point, index + 1, len(points), shown, frame, centre, message))
-        key = screen.key()
+            if measured is not None and point.click is not None and point.click[0] in measured.frames:
+                shown = landing_position.clicked(measured, *point.click)      # the centre that was set by hand
+            frame = shown.nearest_frame if shown is not None else None
+            view.click, drawn = None, None
+        state = (index, frame, id(shown), centre, message, point.status)
+        if state != drawn:                                  # draw only if something changed
+            view.show(review_image(view, points, saved, index, shown, frame, centre, message))
+            drawn = state
+        key = view.key()
         if key == 27:
-            return
-        if screen.click is not None and shown is not None:
-            x, y = screen.click
-            screen.click = None
-            top, x_view = HEADER_H + CAPTION_H, 2 * PAD + screen.small
-            if top <= y < top + screen.view and x_view <= x < x_view + screen.view:      # large image: ball centre
-                x0, y0 = landing_position.view_corner(shown, VIEW_HALF_PX, centre)
+            raise Cancelled()
+        key = view.clicked_button() or key
+        if view.click is not None:
+            x, y = view.click
+            view.click = None
+            top, x_view = HEADER_H + CAPTION_H, 2 * PAD + view.small
+            row = next((n for y0, y1, n in view.hits if y0 <= y < y1 and x > view.images), None)
+            if row is not None:                             # table: go to this throw
+                index = row
+            elif shown is not None and top <= y < top + view.large and x_view <= x < x_view + view.large:
+                x0, y0 = landing_position.view_corner(shown, VIEW_HALF_PX, centre)       # large image: ball centre
                 if centre is None:
                     centre = (shown.u, shown.v)             # keep the part of the image that is shown
-                shown = landing_position.clicked(shown, frame, x0 + (x - x_view) / screen.zoom - 0.5,
-                                                 y0 + (y - top) / screen.zoom - 0.5)
+                shown = landing_position.clicked(shown, frame, x0 + (x - x_view) / view.zoom - 0.5,
+                                                 y0 + (y - top) / view.zoom - 0.5)
                 message = ""
-            elif top <= y < top + screen.view and PAD <= x < PAD + screen.small:         # small image: look there
-                scale = overview_scale(screen, shown)
+            elif shown is not None and top <= y < top + view.large and PAD <= x < PAD + view.small:
+                scale = overview_scale(view, shown)         # small image: look there
                 centre = ((x - PAD) * scale, (y - top) * scale)
         if key == 255:
             continue
@@ -514,154 +733,151 @@ def review(screen: Screen, points: list[Point], measurer: Measurer) -> None:
             index = target
 
 
-# --------------------------------------------------------------------------- the whole run
-def run(only: list[int] | None = None, ext: str = "png", quality: int = 95) -> None:
-    throws = load_throws()
-    if only:
-        throws = [t for t in throws if t.trajectory in set(only)]
-    if not throws:
-        raise SystemExit(f"{rel(THROWS)} has no throws: mark them first (task2c_mark_throws)")
-    screen = Screen()
-    steps = [Step("Save the frames of all throws"), Step("Measure the landing points"),
-             Step("Check everything"), Step("Confirm every landing point")]
-    subtitle = f"{len(throws)} throws in {rel(THROWS)}"
+# --------------------------------------------------------------------------- the page
+def page(window: str, size: tuple[int, int], only: list[int] | None = None, ext: str = "png",
+         quality: int = 95) -> str:
+    """Show step 2 in the window of the app until it is left. Returns "mark" (back to step 1) or "quit".
 
-    def draw(status: str, color=SOFT, legend=()) -> np.ndarray:
-        return steps_image(screen.size, subtitle, steps, status, color, legend)
-
+    window, size: name of the open window and (width, height) of its image.
+    only: show only these trajectories. ext, quality: image format of the frames.
+    """
+    view = View(window, size)
+    measurer = Measurer()
+    unmeasurable: dict[int, Point] = {}     # throws without usable landing camera images (no table row says so)
+    export_failed, report = False, False
+    steps, points, saved = [Step(title) for title in PARTS], [], set()
     try:
-        # ---- what there is to do
-        screen.working(draw("looking at what is on the disk ..."))
-        todo = incomplete(throws)
-        steps[0].lines = [f"{len(throws) - len(todo)} of {len(throws)} throws are on the disk completely"]
-        if todo:
-            steps[0].lines += frames_plan(todo, ext, quality)
-        measurements, positions = landing_position.load_measurements(), landing_position.load_positions()
-        points = [known_point(t, measurements, positions) for t in throws]
-        steps[1].lines = [f"{sum(p is None for p in points)} of {len(throws)} throws to measure "
-                          f"(about 1.5 s each), {sum(p is not None for p in points)} decided already"]
-        steps[2].lines = ["image counts and names, frame_times.csv, some images against the raw videos, "
-                          "throws.csv against landing_positions.csv"]
-        steps[3].lines = ["every landing point is shown; only what you accept is written to "
-                          + rel(LANDING_POSITIONS)]
         while True:
-            screen.show(draw("Press Enter to start. Nothing is written before that.", C_START, LEGEND_START))
-            key = screen.key()
-            if key == 27:
-                raise Cancelled()
-            if key in (13, 10, ord("l")):
-                with_frames = key != ord("l")
-                break
+            view.show(checklist_image(view, steps, points, saved, "looking at what is on the disk ...", SOFT,
+                                      LEGEND_WORKING))
+            view.key(1, working=True)
+            throws, todo, points = survey(only)
+            for n, point in enumerate(points):
+                kept = unmeasurable.get(point.throw.trajectory)
+                if point.status == "to measure" and kept is not None and kept.throw.end == point.throw.end:
+                    points[n] = kept
+            saved = {t.trajectory for t in throws} - {t.trajectory for t in todo}
+            signature = tuple((t.trajectory, t.video_cam1, t.start, t.end) for t in throws)
+            if throws:
+                steps = checklist(throws, todo, points, None if todo else _checked.get(signature), ext, quality,
+                                  not only, export_failed)
+            else:
+                steps = [Step(title) for title in PARTS]
+            undecided = sum(p.status in UNDECIDED for p in points)
+            view.note = f"{many(len(throws), 'throw')}   |   {len(saved)} with frames   |   " \
+                        f"{sum(p.status == 'confirmed' for p in points)} landing points confirmed"
+            if report:
+                print("\n".join(f"{step.title}: {step.state}\n  " + "\n  ".join(step.lines) for step in steps))
+            report = False
 
-        # ---- 1 frames
-        if not with_frames:
-            steps[0].state = "skipped"
-        elif todo:
-            steps[0].state, steps[0].progress = "running", 0.0
-            drawn = [0.0]
+            def draw(status: str, color=SOFT, legend=LEGEND_WORKING) -> np.ndarray:
+                return checklist_image(view, steps, points, saved, status, color, legend)
 
-            def progress(share: float, text: str) -> None:
-                if time.perf_counter() - drawn[0] < 0.2:    # drawing must not slow the export down
-                    return
-                drawn[0] = time.perf_counter()
-                steps[0].progress = share
-                screen.working(draw(f"saving the frames:  {text}   (Esc stops; the next run continues)", C_RELEASE))
+            # ---- say what there is to do and wait for a key
+            start = ""
+            if not throws:
+                text, color = f"{rel(THROWS)} has no throws: mark them in step 1 (Back at the top right).", C_NOTE
+            elif todo or undecided:
+                parts = ([f"save the frames of {many(len(todo), 'throw')}"] if todo else []) \
+                    + ([f"measure and confirm {many(undecided, 'landing point')}"] if undecided else [])
+                text, color, start = "Click Start (or press Enter) to " + ", then ".join(parts) \
+                                     + ". Nothing is written before that.", C_START, "Start  >"
+            elif all(step.state == "done" for step in steps):
+                text, color = "Everything is saved, checked and confirmed.", C_START
+            elif steps[2].state == "waiting":
+                text, color, start = "Frames and landing points are complete. Click Check (or press Enter) to " \
+                                     "check the frames against the raw videos.", C_START, "Check  >"
+            else:
+                text, color = "Nothing is left to do here, but look at the notes above.", C_NOTE
+            view.click = None
+            view.show(checklist_image(view, steps, points, saved, text, color, LEGEND_IDLE, start))
+            action = None
+            while action is None:
+                key = view.key()
+                if key == 27:
+                    return "quit"
+                key = view.clicked_button() or key
+                view.click = None
+                if throws:
+                    action = {13: "all", 10: "all", ord("l"): "landing", ord("v"): "look"}.get(key)
+            report = True
 
-            problems = save_frames(todo, ext, quality, progress)
-            steps[0].progress = None
-            left = incomplete(throws)
-            steps[0].state = "problem" if problems or left else "done"
-            steps[0].lines = [f"{len(throws) - len(left)} of {len(throws)} throws are on the disk completely "
-                              f"({len(todo)} saved now), frame times in {rel(FRAME_TIMES)}"]
-            if problems or left:
-                steps[0].lines.append("PROBLEM: the export is not complete, see the terminal window")
-        else:
-            steps[0].state = "done"
+            try:
+                # ---- 1 frames
+                if action == "all" and todo:
+                    steps[0].state, steps[0].progress = "running", 0.0
+                    drawn = [0.0]
 
-        # ---- 2 landing points
-        measurer = Measurer()
-        steps[1].state, steps[1].progress = "running", 0.0
-        for number, throw in enumerate(throws):
-            if points[number] is None:
-                steps[1].progress = number / len(throws)
-                screen.working(draw(f"measuring the landing point of throw {throw.trajectory:03d} ...", C_RELEASE))
-                landing = measurer.measure(throw)
-                landing_position.store(throw.trajectory, landing, "open")
-                if landing is not None:
-                    landing_position.save_check_image(landing, landing_point_image(throw.trajectory),
-                                                      f"traj {throw.trajectory:03d}")
-                    landing.frames = {}
-                points[number] = point_of(throw, landing)
-                print(f"traj {throw.trajectory:03d}: {landing_position.describe(landing)}"
-                      + "".join(f"\n  NOTE {note}" for note in points[number].notes))
-        found = sum(p.x_cm is not None for p in points)
-        steps[1].state, steps[1].progress = ("done" if found == len(points) else "problem"), None
-        steps[1].lines = [f"{found} of {len(points)} landing points found, details in {rel(LANDING_MEASUREMENTS)}"]
-        missing = [p.throw.trajectory for p in points if p.x_cm is None]
-        if missing:
-            steps[1].lines.append("NOTE no landing point found for throw "
-                                  + ", ".join(f"{t:03d}" for t in missing[:12]) + ": set it by hand in step 4")
+                    def progress(share: float, text: str) -> None:
+                        if time.perf_counter() - drawn[0] < 0.2:    # drawing must not slow the export down
+                            return
+                        drawn[0] = time.perf_counter()
+                        steps[0].progress = share
+                        view.working(draw(f"saving the frames:  {text}", C_RELEASE))
 
-        # ---- 3 checks
-        steps[2].state = "running"
-        screen.working(draw("checking the frames against the raw videos ...", C_RELEASE))
-        fine, checked = frame_lines(throws, with_frames)
-        steps[2].state, steps[2].lines = ("done" if fine else "problem"), checked + point_lines(points)
-        waiting = sum(p.status in ("open", "failed") for p in points)
-        while waiting:
-            screen.show(draw(f"Press Enter to look at the {waiting} landing points that are not decided yet.",
-                             C_START, (("NEXT", ((("Enter",), "show the landing points"),
-                                                 (("Esc",), "close, decide later"))),)))
-            key = screen.key()
-            if key == 27:
-                raise Cancelled()
-            if key in (13, 10):
-                break
+                    problems = save_frames(todo, ext, quality, progress)
+                    left = incomplete(throws)
+                    export_failed = bool(problems or left)
+                    saved = {t.trajectory for t in throws} - {t.trajectory for t in left}
+                    steps[0].progress = None
+                    steps[0].state = "problem" if export_failed else "done"
+                    steps[0].lines = [f"{len(saved)} of {len(throws)} throws are on the disk completely "
+                                      f"({len(todo) - len(left)} saved now), frame times in {rel(FRAME_TIMES)}"]
+                    if export_failed:
+                        steps[0].lines.append("PROBLEM: the export is not complete, see the terminal window")
+                    todo = left
 
-        # ---- 4 confirm, then the summary
-        while True:
-            if waiting or steps[3].state == "running":
-                steps[3].state = "running"
-                review(screen, points, measurer)
-            counts = {s: sum(p.status == s for p in points) for s in STATUS_COLOR}
-            waiting = counts["open"] + counts["failed"]
-            ok, lines = table_lines() if not only else (True, [])
-            steps[2].lines = checked                        # the landing points are counted in step 4 now
-            steps[3].state = "done" if not waiting and not counts["rejected"] and ok else "problem"
-            steps[3].lines = [f"{counts['confirmed']} of {len(points)} landing points confirmed and written to "
-                              f"{rel(LANDING_POSITIONS)}"] + lines
-            if waiting:
-                steps[3].lines.append(f"NOTE {waiting} landing points are not decided yet")
-            if counts["rejected"]:
-                steps[3].lines.append("NOTE rejected, so without a landing point: throw " + ", ".join(
-                    f"{p.throw.trajectory:03d}" for p in points if p.status == "rejected"))
-            done = all(step.state in ("done", "skipped") for step in steps)
-            status = "Everything is saved and checked." if done and with_frames \
-                else "Finished. Look at the notes above; a second run only does what is missing."
-            print("\n".join(f"{step.title}: {step.state}\n  " + "\n  ".join(step.lines) for step in steps))
-            while True:
-                screen.show(draw(status, C_START if done else C_NOTE, LEGEND_SUMMARY))
-                key = screen.key()
-                if key in (27, 13, 10):
-                    raise Cancelled()
-                if key == ord("v"):
-                    steps[3].state = "running"
-                    break
-    except Cancelled:
-        pass
-    finally:
-        cv2.destroyAllWindows()
+                # ---- 2 landing points
+                missing = [n for n, p in enumerate(points) if p.status == "to measure"]
+                if missing:
+                    steps[1].state = "running"
+                    for done, number in enumerate(missing):
+                        throw = throws[number]
+                        steps[1].progress = done / len(missing)
+                        view.working(draw(f"measuring the landing point of throw {throw.trajectory:03d} ...",
+                                          C_RELEASE))
+                        landing = measurer.measure(throw)
+                        landing_position.store(throw.trajectory, landing, "open")
+                        if landing is not None:
+                            landing_position.save_check_image(landing, landing_point_image(throw.trajectory),
+                                                              f"traj {throw.trajectory:03d}")
+                            landing.frames = {}
+                        points[number] = point_of(throw, landing)
+                        print(f"traj {throw.trajectory:03d}: {landing_position.describe(landing)}"
+                              + "".join(f"\n  NOTE {note}" for note in points[number].notes))
+                    found = sum(p.x_cm is not None for p in points)
+                    steps[1].progress = None
+                    steps[1].state = "done" if found == len(points) else "problem"
+                    steps[1].lines = [f"{found} of {len(points)} landing points found, "
+                                      f"details in {rel(LANDING_MEASUREMENTS)}"]
+
+                # ---- 3 check the frames when all of them are there (again only if nothing else is left to do)
+                waiting = any(p.status in UNDECIDED for p in points)
+                if action == "all" and not todo and (signature not in _checked or not waiting):
+                    steps[2].state = "running"
+                    view.working(draw("checking the frames against the raw videos ...", C_RELEASE))
+                    _checked.clear()
+                    _checked[signature] = frame_check(throws)
+                    steps[2].state = "done" if _checked[signature][0] else "problem"
+                    steps[2].lines = list(_checked[signature][1])
+
+                # ---- 4 every landing point; a problem with the frames is shown first
+                if action == "look":
+                    review(view, points, saved, measurer, look=True)
+                elif "problem" not in (steps[0].state, steps[2].state) and waiting:
+                    review(view, points, saved, measurer)
+            except Cancelled:
+                pass                                        # back to the checklist: it shows where things stand
+            unmeasurable.update({p.throw.trajectory: p for p in points
+                                 if not p.method and p.status in ("failed", "rejected")})
+    except Leave as leave:
+        return leave.target
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--traj", type=int, nargs="+", help="only these trajectories (default: all)")
-    parser.add_argument("--ext", choices=extract.IMAGE_EXTENSIONS, default="png",
-                        help="image format of the frames (default png: lossless)")
-    parser.add_argument("--quality", type=int, default=95, help="JPEG quality (default 95)")
-    args = parser.parse_args()
+    from src.task2_data_acquisition import task2c_mark_throws
     print(__doc__[__doc__.index("Keys    :"):].rstrip())
-    run(args.traj, args.ext, args.quality)
+    task2c_mark_throws.main(start_step=2)
 
 
 if __name__ == "__main__":

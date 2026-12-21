@@ -54,8 +54,9 @@ Je Teilaufgabe: Kernaussage, Zahlen mit Einheit, verwendete Abbildung (Dateiname
 - Genauigkeit: etwa ±0,3 cm, bestimmt vom Zeitpunkt des Kontakts (0,1 Frame entspricht bis zu 0,3 cm).
 - Test an 15 bekannten Aufprallern: alle gefunden (14 über den Knick, 1 über den Ton), einer liegt neben dem
   Schachbrett (x = +40 cm).
-- Bestätigung: Der Abschluss-Schritt (`task2c_finish.py`) zeigt jeden Landepunkt im Bild. Nur angenommene Werte stehen
-  in `data/landing_positions.csv`; wie jeder Wert gemessen wurde, steht in `landing_measurements.csv`.
+- Bestätigung: Schritt 2 der App (`task2c_finish.py`) zeigt jeden Landepunkt im Bild. Nur angenommene Werte stehen
+  in `data/landing_positions.csv`; wie jeder Wert gemessen wurde, steht in `landing_measurements.csv`. Wird das Ende
+  eines Wurfs neu markiert, wird sein Landepunkt gelöscht, neu gemessen und neu abgefragt.
 - Anzahl Würfe mit Landepunkt: (noch offen)
 
 ## 2c)
@@ -74,13 +75,15 @@ Je Teilaufgabe: Kernaussage, Zahlen mit Einheit, verwendete Abbildung (Dateiname
 - Anzahl Würfe: (noch offen) · Frames je Wurf: etwa 175 (1,5 s bei 119,88 Bildern pro Sekunde).
 - Einzelbilder: nur Kamera 1 und 2, direkt aus den Rohvideos, Format PNG (verlustfrei, etwa 2,2 MB je Bild; JPG
   wäre etwa 0,4 MB). `frame_times.csv` ordnet jede Frame-ID der Zeit und dem Original-Frame beider Kameras zu.
-- Abschluss in einem Lauf (`task2c_finish.py`, Taste F im Viewer): Einzelbilder speichern, Landepunkte messen,
-  alles prüfen (Anzahl und Namen der Bilder, `frame_times.csv`, Stichproben gegen die Rohvideos, `throws.csv` gegen
-  `landing_positions.csv`), jeden Landepunkt bestätigen.
+- Eine App mit zwei Schritten in einem Fenster: Schritt 1 markiert die Würfe (`task2c_mark_throws.py`), Schritt 2
+  (`task2c_finish.py`, Knopf „Next“ oder Taste F) speichert die Einzelbilder, misst die Landepunkte, prüft alles
+  (Anzahl und Namen der Bilder, `frame_times.csv`, Stichproben gegen die Rohvideos, `throws.csv` gegen
+  `landing_positions.csv`) und lässt jeden Landepunkt bestätigen. Schritt 2 öffnet sich erst, wenn Schritt 1
+  fertig ist; eine Tabelle zeigt dort den Stand jedes Wurfs.
 - Geschnittene Videos: ein Clip je Wurf und Kamera mit gleicher Frame-Zahl (Frame k = Frame-ID k), neu kodiert mit
   libx264, CRF 12, konstante Bildrate von Kamera 1; eine CSV je Clip ordnet jeden Frame dem Original-Frame zu.
-- Skripte: `task2c_mark_throws.py` (Viewer), `task2c_ranges.py` (Eingabe, Import, Prüfung),
-  `task2c_extract_frames.py`, `task2c_cut_videos.py`, `task2c_finish.py` (Abschluss).
+- Skripte: `task2c_mark_throws.py` (App, Schritt 1), `task2c_finish.py` (Schritt 2 der App), `task2c_ranges.py`
+  (Eingabe, Import, Prüfung), `task2c_extract_frames.py`, `task2c_cut_videos.py`.
 
 ## 2d)
 

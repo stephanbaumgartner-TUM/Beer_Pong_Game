@@ -24,17 +24,24 @@ Alles andere, was Code erzeugt, gehört nach `results/`.
 
 ## Ablauf nach der Aufnahme
 
-1. Würfe markieren: `python -m src.task2_data_acquisition.task2c_mark_throws`. Jeder Wurf wird mit N oder Enter
-   sofort in `throws.csv` gespeichert.
-2. Abschluss: Taste F im Viewer oder `python -m src.task2_data_acquisition.task2c_finish`. Der Schritt
-   - speichert die Einzelbilder aller Würfe nach `frames/` (vorher zeigt er den Speicherbedarf),
+Beides läuft in einer App mit zwei Schritten nacheinander; die Leiste oben im Fenster zeigt, welcher Schritt offen
+ist. Start: `python -m src.task2_data_acquisition.task2c_mark_throws`
+
+1. Würfe markieren. Jeder Wurf wird mit N oder Enter sofort in `throws.csv` gespeichert. Sobald ein Wurf gespeichert
+   ist, steht oben rechts der Knopf „Next“ (auch Taste F). Schritt 1 gilt als fertig, wenn jedes Klatschen einen
+   Wurf hat; bleiben Klatscher übrig, fragt die App einmal nach.
+2. Einzelbilder und Landepunkte. Links steht eine Checkliste, rechts eine Tabelle aller Würfe mit ihrem Stand.
+   „Start“ (oder Enter)
+   - speichert die Einzelbilder aller Würfe nach `frames/` (vorher zeigt die Seite den Speicherbedarf),
    - misst den Landepunkt jedes Wurfs in der Landekamera,
    - prüft Anzahl und Namen der Bilder, `frame_times.csv`, Stichproben gegen die Rohvideos und `throws.csv` gegen
      `landing_positions.csv`,
    - zeigt jeden Landepunkt einzeln: annehmen (Enter), ablehnen (X) oder die Ballmitte von Hand anklicken.
      Nur angenommene Werte kommen in `landing_positions.csv`.
 
-   Ein zweiter Lauf macht nur, was noch fehlt.
+   Es wird nur gemacht, was noch fehlt. Mit „Back“ (oder Tab) geht es zurück zu Schritt 1, zum Beispiel um das
+   Ende eines Wurfs neu zu setzen; sein Landepunkt wird dann gelöscht und in Schritt 2 neu gemessen und abgefragt.
+   `python -m src.task2_data_acquisition.task2c_finish` öffnet dieselbe App direkt bei Schritt 2.
 
 ## Dateinamen
 

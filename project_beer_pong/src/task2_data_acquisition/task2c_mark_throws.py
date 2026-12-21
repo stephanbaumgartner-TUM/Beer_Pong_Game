@@ -1,6 +1,10 @@
-"""Step through all synchronized cameras side by side and mark the range of every throw.
+"""The app for task 2: step 1 marks the range of every throw, step 2 saves the frames and the landing points.
 
-Purpose : Task 2c. Shows cam1 frame i next to the frames of cam2 and of the landing camera that
+Purpose : Task 2c (step 1) and 2b/2d (step 2, see task2c_finish). One window, the two steps are
+          shown at its top, one after the other. Step 2 opens when step 1 is finished: every clap
+          has a throw, or you click Next (key f) a second time to go on without the remaining
+          claps. You can go back to step 1 at any time.
+          Step 1 shows cam1 frame i next to the frames of cam2 and of the landing camera that
           were recorded at the same moment (mapping from results/task2/sync_offsets.csv), together
           with the frame number and the time of cam1. Below the images the sound track of cam1 is
           drawn on the same time axis (moved by the measured delay of the cam1 sound against the
@@ -9,16 +13,15 @@ Purpose : Task 2c. Shows cam1 frame i next to the frames of cam2 and of the land
           mark the end (and optionally the release) and save.
           Each throw is checked and written to data/throws.csv right away, so nothing is lost if
           the window is closed.
-          When all throws are marked, the key f starts the finishing step (task2c_finish): it
-          saves the frames, measures the landing points, checks everything and asks you to
-          confirm every landing point.
+          Step 2 (key f or Tab) saves the frames, measures the landing points, checks everything
+          and asks you to confirm every landing point.
           Standard range: start = clap (frame id 0), end = first frame in which the ball touches
           the target sheet or the table, release (optional) = first frame in which the ball has
           left the hand.
 Input   : results/task2/sync_offsets.csv and sound_events.csv (run task2a_sync_by_clap first),
           data/videos_raw/
 Output  : data/throws.csv (trajectory, video_cam1, start_frame_cam1, release_frame_cam1, end_frame_cam1)
-Run     : python -m src.task2_data_acquisition.task2c_mark_throws [--traj 7] [--height 720]
+Run     : python -m src.task2_data_acquisition.task2c_mark_throws [--traj 7] [--height 720] [--ext jpg]
           python -m src.task2_data_acquisition.task2c_mark_throws --list
           (from project_beer_pong/, in your own terminal: the script opens a window)
 Needs   : opencv-python (the full build; opencv-python-headless cannot open windows), numpy, scipy.
@@ -31,7 +34,8 @@ Keys    : c / x   next / previous clap (the clap becomes the proposed start)
           r       clear the marks     n or Enter  save the throw and go to the next clap
           u       undo the last save  + / -  next / previous trajectory number
           z       zoom of the sound track (4 s, 1 s or 0.3 s wide)
-          f       finish: save the frames, measure and confirm the landing points (task2c_finish)
+          f / Tab go on to step 2: frames and landing points (its keys: see task2c_finish)
+                  the same: click the button Next at the top right, it is there once a throw is saved
           Esc     quit
 Mouse   : click into the sound track: go to the first frame at or after that moment
           click or drag in the overview bar: go to that part of the recording
@@ -58,7 +62,9 @@ from src.task2_data_acquisition.task2a_sync_check import FrameReader, open_reade
 from src.task2_data_acquisition.task2c_ranges import (Throw, add_throws, describe, load_throws,
                                                       parse_position, remove_throw)
 
-WINDOW = "Beer Pong - mark throws"
+WINDOW = "Beer Pong - throws and landing points"
+STEP_TITLES = ("Mark the throws", "Frames and landing points")
+NEXT_BUTTON, BACK_BUTTON = "Next: frames and landing points  >", "<  Back: mark the throws"
 
 # --- look of the window (colours are blue, green, red) ------------------------
 BG = (24, 20, 18)             # background of the window
@@ -80,6 +86,7 @@ RANGE_TINT = (49, 55, 34)     # background of the range that is being marked
 CAP_FILL, CAP_EDGE = (66, 58, 53), (104, 94, 88)
 
 PAD = 16
+STEPS_H = 46                  # the bar with the two steps at the top of the window
 HEADER_H, SOUND_H, OVERVIEW_H, STATUS_H = 56, 180, 46, 32
 CAP_H = 22                    # height of a key cap in the legend
 LEGEND_LINE_H = 86
@@ -98,7 +105,7 @@ LEGEND = (
     ("MARK", ((("1",), "start"), (("2",), "end: ball touches"),
               (("3",), "release (optional)"), (("R",), "clear the marks"))),
     ("SAVE", ((("N", "Enter"), "save, go to the next clap"), (("U",), "undo the last save"),
-              (("-", "+"), "throw number"), (("F",), "finish: frames, landing points"))),
+              (("-", "+"), "throw number"), (("F", "Tab"), "all marked: go on to step 2"))),
     ("VIEW", ((("Z",), "zoom the sound track"), (("Esc",), "quit"),
               (("Click",), "sound track or overview: go there"))),
 )
@@ -196,6 +203,66 @@ def legend_image(width: int, legend=None) -> np.ndarray:
     return img
 
 
+@lru_cache(maxsize=1)
+def step_spans() -> tuple[tuple[int, int], tuple[int, int]]:
+    """Left and right end of the two steps in the bar at the top (for drawing and for clicks)."""
+    spans, x = [], PAD
+    for title in STEP_TITLES:
+        width = 36 + text_width(title, 15, 700) + 14
+        spans.append((x, x + width))
+        x += width + 44
+    return tuple(spans)
+
+
+def button_span(width: int, label: str) -> tuple[int, int]:
+    """Left and right end of the button at the right end of the bar with the steps."""
+    return width - PAD - text_width(label, 14, 700) - 36, width - PAD
+
+
+def steps_bar(width: int, current: int, first_done: bool, second_open: bool, note: str = "", button: str = "",
+              primary: bool = False) -> np.ndarray:
+    """The two steps of the app: which one is shown (1 or 2), whether step 1 is done and step 2 can be opened.
+
+    button: label of a button at the right end (see button_span); primary: it is the thing to do next.
+    """
+    band = np.full((STEPS_H, width, 3), PANEL, np.uint8)
+    base = STEPS_H // 2 + 5
+    for number, (title, (x0, x1)) in enumerate(zip(STEP_TITLES, step_spans()), 1):
+        active, locked = number == current, number == 2 and not second_open
+        done = number == 1 and first_done
+        color = C_START if done else TEXT if active else MUTED if locked else SOFT
+        centre = (x0 + 13, STEPS_H // 2)
+        if done:
+            cv2.circle(band, centre, 12, color, -1, cv2.LINE_AA)
+            cv2.polylines(band, [np.array([(centre[0] - 6, centre[1]), (centre[0] - 2, centre[1] + 4),
+                                           (centre[0] + 6, centre[1] - 4)], np.int32)], False, PANEL, 2, cv2.LINE_AA)
+        elif active:
+            cv2.circle(band, centre, 12, color, -1, cv2.LINE_AA)
+            put(band, str(number), centre[0], base, 14, PANEL, 700, "center")
+        else:
+            cv2.circle(band, centre, 12, color, 1, cv2.LINE_AA)
+            put(band, str(number), centre[0], base, 14, color, 600, "center")
+        put(band, title, x0 + 36, base, 15, TEXT if active else MUTED if locked else SOFT, 700 if active else 400)
+        if active:
+            cv2.rectangle(band, (x0, STEPS_H - 3), (x1, STEPS_H - 1), TEXT, -1)
+        if number == 1:                 # arrow to the next step
+            x = x1 + 22
+            cv2.polylines(band, [np.array([(x - 4, STEPS_H // 2 - 6), (x + 3, STEPS_H // 2), (x - 4, STEPS_H // 2 + 6)],
+                                          np.int32)], False, MUTED, 1, cv2.LINE_AA)
+        elif locked:
+            put(band, "opens when step 1 is finished", x1 + 6, base, 13, MUTED)
+    right = width - PAD
+    if button:
+        x0, x1 = button_span(width, button)
+        rounded(band, x0, 7, x1, STEPS_H - 8, C_START if primary else TRACK, 8)
+        put(band, button, (x0 + x1) // 2, base, 14, BG if primary else TEXT, 700, "center")
+        right = x0 - 20
+    if note and right - text_width(note, 13) > step_spans()[1][1] + 220:      # only if there is room for it
+        put(band, note, right, base, 13, MUTED, align="right")
+    cv2.line(band, (0, STEPS_H - 1), (width, STEPS_H - 1), EDGE, 1)
+    return band
+
+
 def screen_size() -> tuple[int, int] | None:
     """Space for a window on the main screen in pixels (without the task bar), None if it cannot be found."""
     try:
@@ -221,7 +288,7 @@ def fit_height(aspects: list[float]) -> int:
     height = screen[0] / sum(aspects)
     for _ in range(3):                  # a narrower window can need one more line for the legend
         width = sum(int(round(height * aspect)) for aspect in aspects)
-        other = HEADER_H + SOUND_H + OVERVIEW_H + STATUS_H + legend_image(width).shape[0]
+        other = STEPS_H + HEADER_H + SOUND_H + OVERVIEW_H + STATUS_H + legend_image(width).shape[0]
         height = min(height, screen[1] - other)
     return int(np.clip(height, 360, 1080)) // 2 * 2
 
@@ -297,7 +364,9 @@ def _text(img, text, org, size=15, color=TEXT):
 
 
 # --------------------------------------------------------------------------- viewer
-def run(video_cam1: str, maps: dict[str, SyncMap], traj: int, height: int | None) -> None:
+def run(video_cam1: str, maps: dict[str, SyncMap], traj: int, height: int | None,
+        start_step: int = 1, step2_options: dict | None = None) -> None:
+    """The app. start_step 2: show step 2 first. step2_options: only, ext, quality for task2c_finish.page."""
     any_map = next(iter(maps.values()))
     fps, count1 = any_map.fps_cam1, any_map.frames_cam1
     sources = open_readers(video_cam1, maps)
@@ -325,10 +394,19 @@ def run(video_cam1: str, maps: dict[str, SyncMap], traj: int, height: int | None
     over_x0, over_x1 = PAD + 52, width - PAD - 52            # ends of the overview bar
 
     state = {"i": 0, "start": None, "end": None, "release": None, "traj": traj, "play": False,
-             "saved": [], "msg": "", "throws": load_throws(), "zoom": 0, "drag": False}
+             "saved": [], "msg": "", "throws": load_throws(), "zoom": 0, "drag": False,
+             "positions": landing_position.load_positions(),   # landing points that are confirmed
+             "go_on": False,            # F was pressed although some claps have no throw: once more goes on
+             "released": False,         # step 2 was opened with claps left over: step 1 counts as finished
+             "to_step2": False}         # step 2 was clicked in the bar at the top
 
     def recorded() -> list[Throw]:
         return [t for t in state["throws"] if t.video_cam1 == video_cam1]
+
+    def open_claps() -> list[int]:
+        """Claps that do not belong to a saved throw (a throw may start up to half a second after its clap)."""
+        throws = recorded()
+        return [c for c in claps if not any(t.start - step_big // 2 <= c <= t.end for t in throws)]
 
     def to_clap(frame: int) -> None:
         """Go to a clap and propose it as start; marks that lie before it are dropped."""
@@ -509,8 +587,14 @@ def run(video_cam1: str, maps: dict[str, SyncMap], traj: int, height: int | None
         if state["msg"]:
             text, color = state["msg"], C_ERROR
         elif inside:
+            point = state["positions"].get(inside[0])
             text, color = f"this frame belongs to throw {', '.join(f'{t:03d}' for t in inside)}, " \
-                          "which is saved already", C_NOTE
+                          "which is saved already" + ("" if point is None else
+                                                      f" (landing point x {point[0]:+.1f} cm, y {point[1]:+.1f} cm)"), \
+                          C_NOTE
+        elif claps and state["throws"] and not open_claps() and end is None:
+            text, color = "Every clap has a throw. Click Next at the top right (or press F) to go on to step 2: " \
+                          "frames and landing points.", C_START
         elif start is None:
             text, color = "Press C to go to the next clap: it is proposed as the start of the throw.", SOFT
         elif end is None:
@@ -523,11 +607,23 @@ def run(video_cam1: str, maps: dict[str, SyncMap], traj: int, height: int | None
         put(band, text, PAD + 18, STATUS_H // 2 + 5, 14, color)
         return band
 
+    def finished() -> bool:
+        """Step 1 is finished: every clap has a throw, or step 2 was opened although claps are left."""
+        return bool(state["throws"]) and (state["released"] or not open_claps())
+
+    def bar() -> np.ndarray:
+        left = len(open_claps())
+        note = f"{len(claps) - left} of {len(claps)} claps have a throw" if claps else f"{len(recorded())} throws saved"
+        done = finished()
+        # the button to go on is there as soon as a throw is saved; it is green when step 1 is finished
+        return steps_bar(width, 1, done, done, note, NEXT_BUTTON if state["throws"] else "",
+                         done and state["end"] is None)
+
     def compose() -> np.ndarray:
         i = state["i"]
         panels = [panel("cam1", i, f"cam1  frame {i}  t = {format_time(i / fps)}")]
         panels += [panel(camera, m.frame(i), f"{camera}  frame {m.frame(i)}") for camera, m in maps.items()]
-        return np.vstack([header(), np.hstack(panels), sound_band(), overview_band(), status_band(), legend])
+        return np.vstack([bar(), header(), np.hstack(panels), sound_band(), overview_band(), status_band(), legend])
 
     # ----------------------------------------------------------------------- actions
     def save():
@@ -537,7 +633,8 @@ def run(video_cam1: str, maps: dict[str, SyncMap], traj: int, height: int | None
             return
         throw = Throw(trajectory=state["traj"], video_cam1=video_cam1, start=start, end=end,
                       release=state["release"])
-        replaced = any(t.trajectory == throw.trajectory for t in state["throws"])
+        before = next((t for t in state["throws"] if t.trajectory == throw.trajectory), None)
+        replaced = before is not None
         try:
             state["throws"] = add_throws([throw], replace=True)
         except ValueError as error:
@@ -545,6 +642,9 @@ def run(video_cam1: str, maps: dict[str, SyncMap], traj: int, height: int | None
             state["msg"] = "not saved: " + str(error).split("\n")[0]
             return
         print(("replaced " if replaced else "saved ") + describe(throw, maps))
+        if replaced and before.end != end:                  # the landing point was measured at the old end
+            landing_position.store(throw.trajectory, None, "open")
+            state["positions"] = landing_position.load_positions()
         state["saved"].append(throw.trajectory)
         state["traj"] += 1
         state["start"] = state["end"] = state["release"] = None
@@ -559,11 +659,38 @@ def run(video_cam1: str, maps: dict[str, SyncMap], traj: int, height: int | None
         number = state["saved"].pop()
         remove_throw(number)
         landing_position.store(number, None, "open")       # a landing point of this throw goes with it
-        state["throws"] = load_throws()
+        state["throws"], state["positions"] = load_throws(), landing_position.load_positions()
         state["traj"] = number
         print(f"removed traj {number:03d}")
 
+    def second_step(asked: bool = True) -> bool:
+        """Show step 2 in this window if step 1 is finished. Returns False if the app is to be closed."""
+        left = open_claps()
+        if state["end"] is not None:
+            state["msg"] = "this throw is not saved yet: save it (N) or clear the marks (R), then click Next again"
+        elif not state["throws"]:
+            state["msg"] = "step 2 opens when the throws are marked: no throw is saved yet"
+        elif asked and left and not state["go_on"] and not state["released"]:
+            state["go_on"] = True
+            state["msg"] = f"{len(left)} of {len(claps)} claps have no throw yet (the next one is clap " \
+                           f"{bisect_right(claps, left[0])} at frame {left[0]}). Click Next (or press F) again " \
+                           "to finish step 1 and go on anyway."
+        else:
+            state["play"], state["released"] = False, True
+            from src.task2_data_acquisition import task2c_finish   # here: task2c_finish uses the drawing code above
+            target = task2c_finish.page(WINDOW, (width, STEPS_H + y_overview + OVERVIEW_H + STATUS_H + legend.shape[0]),
+                                        **(step2_options or {}))
+            state["throws"], state["positions"] = load_throws(), landing_position.load_positions()
+            cv2.setMouseCallback(WINDOW, on_mouse)
+            return target != "quit"
+        return True
+
     def on_mouse(event, x, y, flags, _):
+        y -= STEPS_H                    # the rows below are counted from the lower edge of the bar with the steps
+        if event == cv2.EVENT_LBUTTONDOWN and y < 0:            # step 2 or the button Next in the bar
+            state["to_step2"] = step_spans()[1][0] <= x < step_spans()[1][1] \
+                or bool(state["throws"]) and button_span(width, NEXT_BUTTON)[0] <= x
+            return
         if event == cv2.EVENT_LBUTTONUP:
             state["drag"] = False
         elif event == cv2.EVENT_LBUTTONDOWN and y_sound <= y < y_sound + SOUND_H:
@@ -588,7 +715,10 @@ def run(video_cam1: str, maps: dict[str, SyncMap], traj: int, height: int | None
 
     moves = {ord("d"): 1, ord("a"): -1, ord("w"): step_small, ord("s"): -step_small,
              ord("e"): step_big, ord("q"): -step_big}
-    shown, finish = None, False
+    shown = None
+    if start_step == 2 and not second_step(asked=False):
+        cv2.destroyAllWindows()
+        return
     while True:
         current = (state["i"], state["start"], state["end"], state["release"], state["traj"], state["msg"],
                    len(state["throws"]), state["zoom"])
@@ -600,11 +730,15 @@ def run(video_cam1: str, maps: dict[str, SyncMap], traj: int, height: int | None
             break
         if state["play"]:
             state["i"] = min(state["i"] + 1, count1 - 1)
+        if state["to_step2"]:           # click on Next or on step 2 in the bar: the same as the key F
+            state["to_step2"], key = False, ord("f")
         if key == 255:                  # no key pressed
             continue
         if ord("A") <= key <= ord("Z"):  # caps lock or shift
             key += 32
         state["msg"] = ""
+        if key not in (ord("f"), 9):
+            state["go_on"] = False
         if key in moves:
             state["i"] = int(np.clip(state["i"] + moves[key], 0, count1 - 1))
         elif key == ord(" "):
@@ -639,14 +773,10 @@ def run(video_cam1: str, maps: dict[str, SyncMap], traj: int, height: int | None
             state["traj"] = max(1, state["traj"] - 1)
         elif key == ord("z"):
             state["zoom"] = (state["zoom"] + 1) % len(SOUND_SPANS_S)
-        elif key == ord("f"):
-            if state["end"] is not None:
-                state["msg"] = "this throw is not saved yet: save it (N) or clear the marks (R), then press F again"
-            elif not state["throws"]:
-                state["msg"] = "no throw is saved yet"
-            else:
-                finish = True
+        elif key in (ord("f"), 9):      # f or Tab
+            if not second_step():
                 break
+            shown = None
         elif key == ord("g"):
             state["play"] = False
             state["msg"] = "type the frame or the time in the terminal window, then press Enter there"
@@ -660,12 +790,9 @@ def run(video_cam1: str, maps: dict[str, SyncMap], traj: int, height: int | None
                 state["msg"] = "could not read the frame or time"
             shown = None
     cv2.destroyAllWindows()
-    if finish:
-        from src.task2_data_acquisition import task2c_finish   # here: task2c_finish uses the drawing code above
-        task2c_finish.run()
 
 
-def main() -> None:
+def main(start_step: int = 1) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--list", action="store_true", help="list the synchronized recordings")
     parser.add_argument("--video", help="cam1 recording, relative to data/videos_raw/ "
@@ -673,6 +800,11 @@ def main() -> None:
     parser.add_argument("--traj", type=int, help="number of the next throw (default: highest in throws.csv + 1)")
     parser.add_argument("--height", type=int, help="display height of the cameras in pixels "
                                                    "(default: as large as the screen allows)")
+    parser.add_argument("--ext", choices=("png", "jpg"), default="png",
+                        help="step 2: image format of the frames (default png: lossless)")
+    parser.add_argument("--quality", type=int, default=95, help="step 2: JPEG quality (default 95)")
+    parser.add_argument("--only", type=int, nargs="+", metavar="TRAJ",
+                        help="step 2: only these trajectories (default: all)")
     args = parser.parse_args()
 
     throws = load_throws()
@@ -688,7 +820,8 @@ def main() -> None:
     traj = args.traj or max([t.trajectory for t in throws], default=0) + 1
     print(f"{THROWS.relative_to(PROJECT_ROOT)}: next throw gets trajectory {traj:03d}")
     print(__doc__[__doc__.index("Keys    :"):__doc__.index("Note    :")].rstrip())
-    run(video_cam1, maps, traj, args.height)
+    run(video_cam1, maps, traj, args.height, start_step,
+        {"only": args.only, "ext": args.ext, "quality": args.quality})
 
 
 if __name__ == "__main__":
