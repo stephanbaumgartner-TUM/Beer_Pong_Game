@@ -33,6 +33,41 @@ Alles andere, was Code erzeugt, gehört nach `results/`.
 
 Die Namen erzeugt `src/common/paths.py`.
 
+### Beispiel: so liegt ein Wurf auf der Platte
+
+```
+data/
+├── throws.csv                               Bereich jedes Wurfs (aus dem Viewer)
+├── frame_times.csv                          Zeit und Original-Frame zu jeder Frame-ID
+├── landing_positions.csv                    Landepunkt jedes Wurfs
+├── frames/
+│   ├── traj001/                             ein Ordner je Wurf
+│   │   ├── cam1/                            darin ein Ordner je Kamera
+│   │   │   ├── traj001_cam1_frame0000.png   Frame-ID 0 = Klatschen
+│   │   │   ├── traj001_cam1_frame0001.png
+│   │   │   └── ...                          letzte Frame-ID = Aufprall
+│   │   └── cam2/
+│   │       ├── traj001_cam2_frame0000.png   gleiche Frame-ID = gleicher Zeitpunkt wie in cam1
+│   │       └── ...
+│   ├── traj002/
+│   └── ...
+├── labels/                                  gleiche Ordner, gleiche Namen, Endung .txt
+└── frames_zip/traj001_frames.zip            ein Zip je Wurf zum Weitergeben
+```
+
+- Die Wurfnummer (`traj001`) ist dieselbe wie in `throws.csv` und `landing_positions.csv`.
+- Jeder Dateiname ist im ganzen Datensatz eindeutig, auch wenn Bilder in einen gemeinsamen Ordner kopiert werden.
+- Die Nummern haben feste Stellen (3 für den Wurf, 4 für die Frame-ID), deshalb sortiert jeder Dateimanager richtig.
+
+### Bildqualität der Einzelbilder
+
+- Die Einzelbilder kommen immer direkt aus den Rohvideos, in voller Auflösung (1920 x 1080 und 1080 x 1920).
+- Format PNG: verlustfrei. `task2c_extract_frames --verify` vergleicht Stichproben mit dem Rohvideo; sie müssen
+  identisch sein.
+- Kamera 2 nimmt mit 10 Bit je Farbkanal auf, die PNG-Dateien haben 8 Bit je Farbkanal (üblich für das Training).
+- Der Viewer zeigt nur eine verkleinerte Vorschau, die geschnittenen Clips in `videos/` sind neu kodiert. Beide
+  sind nie die Quelle für Einzelbilder.
+
 ## Koordinatensystem (laut Aufgabenblatt)
 
 - Ursprung: Mittelpunkt des Zielblatts (Mitte der Tischbreite, 30 cm vom Tischende)

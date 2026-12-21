@@ -42,6 +42,9 @@ Je Teilaufgabe: Kernaussage, Zahlen mit Einheit, verwendete Abbildung (Dateiname
   Die Frames der anderen Kameras werden immer über die Abbildung aus `sync_offsets.csv` berechnet. Die Rohvideos
   werden nie verändert.
 - Start = Klatschen (Frame-ID 0), Ende = erster Frame, in dem der Ball Blatt oder Tisch berührt (letzte Frame-ID).
+- Das Ende wird im Viewer am Bild gesetzt. Zur Kontrolle liegt die Tonspur von Kamera 1 unter den Bildern, um die
+  gemessene Verzögerung des Tons (194 ms) auf die Bildzeit verschoben: Der Aufprall erscheint als scharfer Anstieg
+  zwischen zwei Frames, der Frame danach ist der erste mit Ballkontakt.
 - Warum beim Klatschen: Das Klatschen kommt vor jedem Wurf, steht in der Tonspur und wird automatisch gefunden. Der
   Start hängt so nicht von einer Einschätzung im Bild ab, jede Sequenz enthält den ganzen Wurf einschließlich Abwurf
   (der Abwurf-Frame kann später markiert werden, ohne neu zu exportieren), und die Synchronisation lässt sich an
