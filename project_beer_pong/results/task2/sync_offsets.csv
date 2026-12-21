@@ -1,0 +1,3 @@
+camera,video_cam1,video,fps_cam1,fps,constant_fps,frames_cam1,frames,a_s,b,shift_ms,shift_drift_ms_per_min,audio_delay_cam1_ms,clap_frame_cam1,clap_frame,offset_frames,drift_ms_per_min,windows_used,quality,residual_ms
+cam2,cam1/session01_cam1.MP4,cam2/session01_cam2.MP4,119.88012,119.88012,1,27580,28926,4.5068018,1.00005422,148.990101,4.61458649,193.991168,691.70935,1232.0228,540.313446,3.25324649,21,13.7854141,0.386046029
+landing,cam1/session01_cam1.MP4,landing/session01_landing.mp4,119.88012,119.983387,0,27580,26549,-4.28865125,0.999941052,139.104873,0,193.991168,691.70935,177.720803,-513.988548,-3.53688,18,8.45609877,0.203819232

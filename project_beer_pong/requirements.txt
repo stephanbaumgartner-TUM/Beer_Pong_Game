@@ -1,3 +1,8 @@
 # Python-Pakete des Projekts, jeweils mit fester Version (z. B. numpy==2.1.3).
 # Jede Person trägt hier ein, was ihr Code braucht.
 # Installation: pip install -r requirements.txt
+
+# Aufgabe 2 (Synchronisation, Frames, Videos schneiden). Zusätzlich nötig: ffmpeg und ffprobe auf dem PATH.
+numpy==2.5.5
+scipy==1.18.1
+opencv-python==5.1.0.95   # nicht die headless-Variante: der Viewer braucht Fenster

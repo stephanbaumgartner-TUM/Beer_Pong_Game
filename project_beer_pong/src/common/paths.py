@@ -32,6 +32,7 @@ PREDICTIONS_TASK8 = PROJECT_ROOT / "predictions_task8"
 
 SYNC_OFFSETS = RESULTS / "task2" / "sync_offsets.csv"        # time mapping of every camera onto cam1 (task 2a)
 SOUND_EVENTS = RESULTS / "task2" / "sound_events.csv"        # claps and other sharp sounds on the cam1 timeline
+SYNC_BOUNCES = RESULTS / "task2" / "sync_bounces.csv"        # ball bounces found in the images (check of the sync)
 VIDEO_INVENTORY = RESULTS / "task2" / "video_inventory.csv"  # measured properties of the raw videos
 SYNC_CHECK = RESULTS / "task2" / "sync_check"                # images to check the synchronization by eye
 
@@ -108,6 +109,18 @@ def clip_frames_csv(trajectory: int) -> Path:
     if trajectory < 1:
         raise ValueError("trajectory starts at 1")
     return VIDEOS / f"traj{trajectory:03d}_frames.csv"
+
+
+def short_video_path(name: str, camera: int | str, ext: str = "mp4") -> Path:
+    """Shortened recording of one camera (pauses removed, all cameras cut at the same moments):
+    data/videos/cam1/session01_short_cam1.mp4, data/videos/landing/session01_short_landing.mp4"""
+    return VIDEOS / camera_name(camera) / f"{name}_{camera_name(camera)}.{ext}"
+
+
+def short_frames_csv(name: str) -> Path:
+    """Table that maps every frame of a shortened recording to the original frames:
+    data/videos/session01_short_frames.csv"""
+    return VIDEOS / f"{name}_frames.csv"
 
 
 def landing_check_path(trajectory: int, index: int, ext: str = "png") -> Path:

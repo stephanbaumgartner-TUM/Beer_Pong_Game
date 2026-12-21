@@ -1,0 +1,4 @@
+camera,file,duration_s,fps,rate,frames,width,height,rotation,codec,pix_fmt,audio,audio_codec,audio_rate,size_mb,frame_period_min_ms,frame_period_max_ms,constant_frame_rate
+cam1,session01_cam1.MP4,230.063,119.8801,120000/1001,27580,1920,1080,0,h264,yuvj420p,yes,aac,48000,1734,8.341,8.342,yes
+cam2,session01_cam2.MP4,241.291,119.8801,120000/1001,28926,1080,1920,270,hevc,yuv420p10le,yes,aac,48000,1814,8.341,8.342,yes
+landing,session01_landing.mp4,221.272,119.9834,265490000/2212723,26549,1080,1920,0,hevc,yuvj420p,yes,aac,48000,752,6.100,25.011,no
