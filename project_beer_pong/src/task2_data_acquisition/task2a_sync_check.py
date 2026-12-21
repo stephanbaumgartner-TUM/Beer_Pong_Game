@@ -193,16 +193,20 @@ class Bounce:
     points: dict[str, tuple[float, float]] = field(default_factory=dict)   # ball position at the bounce (pixels)
 
 
-def ball_tracks(reader: FrameReader, indices: list[int]) -> list[list[tuple[int, float, float]]]:
+def ball_tracks(reader: FrameReader, indices: list[int],
+                keep: dict[int, np.ndarray] | None = None) -> list[list[tuple[int, float, float]]]:
     """Paths of orange things that move through the frames `indices`: lists of (frame, x, y).
 
     Orange pixels that stay orange (tape, wooden floor) are removed; what remains in a frame are
     blobs, and blobs of neighbouring frames that are close together form a path.
+    keep: if given, the frames that were read are stored in it (frame -> image).
     """
     masks, kept = [], []
     for index in indices:
         img = reader.read(index)
         if img is not None:
+            if keep is not None:
+                keep[index] = img
             masks.append(cv2.inRange(cv2.cvtColor(img, cv2.COLOR_BGR2HSV), BALL_HSV_LOW, BALL_HSV_HIGH))
             kept.append(index)
     if len(masks) < 2 * BOUNCE_MIN_SIDE:

@@ -106,8 +106,12 @@ def remove_old_images(throws: list[Throw]) -> int:
     return removed
 
 
-def export(video: str, wanted: dict, fps: float, ext: str, quality: int, pool: ThreadPoolExecutor) -> int:
-    """Decode one raw video from its first frame and write the wanted frames. Returns the number of problems."""
+def export(video: str, wanted: dict, fps: float, ext: str, quality: int, pool: ThreadPoolExecutor,
+           progress=None) -> int:
+    """Decode one raw video from its first frame and write the wanted frames. Returns the number of problems.
+
+    progress: if given, called now and then as progress(frame index, last frame index).
+    """
     cap = cv2.VideoCapture(str(video_file(video)))
     if not cap.isOpened():
         raise SystemExit(f"cannot open {video_file(video)}")
@@ -117,6 +121,8 @@ def export(video: str, wanted: dict, fps: float, ext: str, quality: int, pool: T
     for index in range(last + 1):
         if index % 500 == 0:
             print(f"  {video}: frame {index}/{last}", end="\r", flush=True)
+        if progress is not None and index % 20 == 0:
+            progress(index, last)
         if index not in wanted:
             if not cap.grab():
                 break
@@ -168,8 +174,8 @@ def write_frame_times(rows: list[dict], exported: set[int]) -> None:
 
 
 # --------------------------------------------------------------------------- estimate
-def estimate(throws: list[Throw], quality: int) -> None:
-    """Disk space of the export as PNG and as JPG, measured on a few frames of each camera."""
+def image_sizes(throws: list[Throw], quality: int, report: bool = True) -> tuple[dict, SyncMap]:
+    """Mean size of one image in bytes by (camera, format), measured on a few frames of each camera."""
     recordings = sorted({t.video_cam1 for t in throws}) or [None]
     all_maps = sync_maps_for(recordings[0])
     maps = all_maps["cam2"]
@@ -186,8 +192,15 @@ def estimate(throws: list[Throw], quality: int) -> None:
         for ext, params in (("png", []), ("jpg", [cv2.IMWRITE_JPEG_QUALITY, quality])):
             sizes = [len(cv2.imencode(f".{ext}", img, params)[1]) for img in images.values()]
             per_image[camera, ext] = float(np.mean(sizes))
-        print(f"cam{camera}: {len(images)} sample frames, PNG {per_image[camera, 'png'] / 1e6:.2f} MB, "
-              f"JPG (quality {quality}) {per_image[camera, 'jpg'] / 1e6:.2f} MB per image")
+        if report:
+            print(f"cam{camera}: {len(images)} sample frames, PNG {per_image[camera, 'png'] / 1e6:.2f} MB, "
+                  f"JPG (quality {quality}) {per_image[camera, 'jpg'] / 1e6:.2f} MB per image")
+    return per_image, maps
+
+
+def estimate(throws: list[Throw], quality: int) -> None:
+    """Disk space of the export as PNG and as JPG, measured on a few frames of each camera."""
+    per_image, maps = image_sizes(throws, quality)
     if throws:
         count = sum(t.frames for t in throws)
         seconds = count / maps.fps_cam1
@@ -201,42 +214,61 @@ def estimate(throws: list[Throw], quality: int) -> None:
 
 
 # --------------------------------------------------------------------------- verify
-def verify(throws: list[Throw], samples: int = 5) -> bool:
-    """Check the exported data set: image counts, names, frame_times.csv, and a few images against the raw videos."""
-    problems = []
+def load_frame_times() -> dict[int, list[dict]]:
+    """Rows of data/frame_times.csv by trajectory (empty if the file does not exist)."""
     times = defaultdict(list)
     if FRAME_TIMES.exists():
         with FRAME_TIMES.open(newline="") as fh:
             for row in csv.DictReader(fh):
                 times[int(row["trajectory"])].append(row)
-    else:
+    return times
+
+
+def throw_problems(throw: Throw, times: dict[int, list[dict]]) -> tuple[list[str], dict[int, str]]:
+    """What is wrong with the exported images and the frame_times.csv rows of one throw.
+
+    Returns (problems, image format by camera); no problems: the throw is exported completely.
+    """
+    problems, formats = [], {}
+    name = f"traj {throw.trajectory:03d}"
+    counts = {}
+    for camera in CAMERAS:
+        folder = frame_path(throw.trajectory, camera, 0).parent
+        found = sorted(p.name for p in folder.glob("*") if p.is_file()) if folder.is_dir() else []
+        used = {p.rsplit(".", 1)[-1] for p in found}
+        ext = next((e for e in IMAGE_EXTENSIONS if e in used), "png")
+        formats[camera] = ext
+        expected = [frame_path(throw.trajectory, camera, k, ext).name for k in range(throw.frames)]
+        counts[camera] = len(found)
+        if found != expected:
+            extra, lacking = sorted(set(found) - set(expected)), sorted(set(expected) - set(found))
+            problems.append(f"{name} cam{camera}: {len(found)} files, expected {len(expected)}"
+                            + (f", missing e.g. {lacking[0]}" if lacking else "")
+                            + (f", unexpected e.g. {extra[0]}" if extra else ""))
+    if len(set(counts.values())) > 1:
+        problems.append(f"{name}: different image counts per camera {counts}")
+    expected_rows = time_rows(throw)
+    got = [{k: r.get(k, "") for k in TIME_FIELDS} for r in times.get(throw.trajectory, [])]
+    want = [{k: str(v) for k, v in r.items()} for r in expected_rows]
+    if got != want:
+        problems.append(f"{name}: {rel(FRAME_TIMES)} has {len(got)} rows that do not match the "
+                        f"{len(want)} rows expected from throws.csv and sync_offsets.csv")
+    return problems, formats
+
+
+def verify(throws: list[Throw], samples: int = 5) -> bool:
+    """Check the exported data set: image counts, names, frame_times.csv, and a few images against the raw videos."""
+    problems = []
+    times = load_frame_times()
+    if not FRAME_TIMES.exists():
         problems.append(f"{rel(FRAME_TIMES)} is missing")
 
     ext_of = {}
     for throw in throws:
-        name = f"traj {throw.trajectory:03d}"
-        counts = {}
-        for camera in CAMERAS:
-            folder = frame_path(throw.trajectory, camera, 0).parent
-            found = sorted(p.name for p in folder.glob("*") if p.is_file()) if folder.is_dir() else []
-            used = {p.rsplit(".", 1)[-1] for p in found}
-            ext = next((e for e in IMAGE_EXTENSIONS if e in used), "png")
+        found, formats = throw_problems(throw, times)
+        problems += found
+        for camera, ext in formats.items():
             ext_of[throw.trajectory, camera] = ext
-            expected = [frame_path(throw.trajectory, camera, k, ext).name for k in range(throw.frames)]
-            counts[camera] = len(found)
-            if found != expected:
-                extra, lacking = sorted(set(found) - set(expected)), sorted(set(expected) - set(found))
-                problems.append(f"{name} cam{camera}: {len(found)} files, expected {len(expected)}"
-                                + (f", missing e.g. {lacking[0]}" if lacking else "")
-                                + (f", unexpected e.g. {extra[0]}" if extra else ""))
-        if len(set(counts.values())) > 1:
-            problems.append(f"{name}: different image counts per camera {counts}")
-        expected_rows = time_rows(throw)
-        got = [{k: r.get(k, "") for k in TIME_FIELDS} for r in times.get(throw.trajectory, [])]
-        want = [{k: str(v) for k, v in r.items()} for r in expected_rows]
-        if got != want:
-            problems.append(f"{name}: {rel(FRAME_TIMES)} has {len(got)} rows that do not match the "
-                            f"{len(want)} rows expected from throws.csv and sync_offsets.csv")
     extra_times = sorted(set(times) - {t.trajectory for t in load_throws()})
     if extra_times:
         problems.append(f"{rel(FRAME_TIMES)} has rows of trajectories that are not in throws.csv: {extra_times}")

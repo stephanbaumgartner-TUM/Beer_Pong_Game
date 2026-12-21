@@ -9,6 +9,9 @@ Purpose : Task 2c. Shows cam1 frame i next to the frames of cam2 and of the land
           mark the end (and optionally the release) and save.
           Each throw is checked and written to data/throws.csv right away, so nothing is lost if
           the window is closed.
+          When all throws are marked, the key f starts the finishing step (task2c_finish): it
+          saves the frames, measures the landing points, checks everything and asks you to
+          confirm every landing point.
           Standard range: start = clap (frame id 0), end = first frame in which the ball touches
           the target sheet or the table, release (optional) = first frame in which the ball has
           left the hand.
@@ -28,6 +31,7 @@ Keys    : c / x   next / previous clap (the clap becomes the proposed start)
           r       clear the marks     n or Enter  save the throw and go to the next clap
           u       undo the last save  + / -  next / previous trajectory number
           z       zoom of the sound track (4 s, 1 s or 0.3 s wide)
+          f       finish: save the frames, measure and confirm the landing points (task2c_finish)
           Esc     quit
 Mouse   : click into the sound track: go to the first frame at or after that moment
           click or drag in the overview bar: go to that part of the recording
@@ -49,6 +53,7 @@ from scipy import signal
 from src.common.paths import PROJECT_ROOT, THROWS
 from src.task2_data_acquisition.task2a_sync_by_clap import (SyncMap, cam1_videos, decode_audio, format_time,
                                                             load_sound_events, probe, sync_maps_for, video_file)
+from src.task2_data_acquisition import task2b_landing_position as landing_position
 from src.task2_data_acquisition.task2a_sync_check import FrameReader, open_readers
 from src.task2_data_acquisition.task2c_ranges import (Throw, add_throws, describe, load_throws,
                                                       parse_position, remove_throw)
@@ -93,7 +98,7 @@ LEGEND = (
     ("MARK", ((("1",), "start"), (("2",), "end: ball touches"),
               (("3",), "release (optional)"), (("R",), "clear the marks"))),
     ("SAVE", ((("N", "Enter"), "save, go to the next clap"), (("U",), "undo the last save"),
-              (("-", "+"), "throw number"))),
+              (("-", "+"), "throw number"), (("F",), "finish: frames, landing points"))),
     ("VIEW", ((("Z",), "zoom the sound track"), (("Esc",), "quit"),
               (("Click",), "sound track or overview: go there"))),
 )
@@ -159,10 +164,10 @@ def flag(img: np.ndarray, text: str, x: int, y: int, color) -> None:
     put(img, text, x0 + 6, y + 13, 12, BG, 600)
 
 
-def legend_image(width: int) -> np.ndarray:
+def legend_image(width: int, legend=None) -> np.ndarray:
     """All keys in groups; the groups continue on a new line if the window is too narrow for one."""
     blocks = []
-    for title, entries in LEGEND:
+    for title, entries in (LEGEND if legend is None else legend):
         columns = [entries[k:k + 2] for k in range(0, len(entries), 2)]        # two entries below each other
         widths = [max(sum(cap_width(key) + 4 for key in keys) + 6 + text_width(text, 14) for keys, text in column)
                   for column in columns]
@@ -553,6 +558,7 @@ def run(video_cam1: str, maps: dict[str, SyncMap], traj: int, height: int | None
             return
         number = state["saved"].pop()
         remove_throw(number)
+        landing_position.store(number, None, "open")       # a landing point of this throw goes with it
         state["throws"] = load_throws()
         state["traj"] = number
         print(f"removed traj {number:03d}")
@@ -582,7 +588,7 @@ def run(video_cam1: str, maps: dict[str, SyncMap], traj: int, height: int | None
 
     moves = {ord("d"): 1, ord("a"): -1, ord("w"): step_small, ord("s"): -step_small,
              ord("e"): step_big, ord("q"): -step_big}
-    shown = None
+    shown, finish = None, False
     while True:
         current = (state["i"], state["start"], state["end"], state["release"], state["traj"], state["msg"],
                    len(state["throws"]), state["zoom"])
@@ -633,6 +639,14 @@ def run(video_cam1: str, maps: dict[str, SyncMap], traj: int, height: int | None
             state["traj"] = max(1, state["traj"] - 1)
         elif key == ord("z"):
             state["zoom"] = (state["zoom"] + 1) % len(SOUND_SPANS_S)
+        elif key == ord("f"):
+            if state["end"] is not None:
+                state["msg"] = "this throw is not saved yet: save it (N) or clear the marks (R), then press F again"
+            elif not state["throws"]:
+                state["msg"] = "no throw is saved yet"
+            else:
+                finish = True
+                break
         elif key == ord("g"):
             state["play"] = False
             state["msg"] = "type the frame or the time in the terminal window, then press Enter there"
@@ -646,6 +660,9 @@ def run(video_cam1: str, maps: dict[str, SyncMap], traj: int, height: int | None
                 state["msg"] = "could not read the frame or time"
             shown = None
     cv2.destroyAllWindows()
+    if finish:
+        from src.task2_data_acquisition import task2c_finish   # here: task2c_finish uses the drawing code above
+        task2c_finish.run()
 
 
 def main() -> None:

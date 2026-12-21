@@ -35,6 +35,7 @@ SOUND_EVENTS = RESULTS / "task2" / "sound_events.csv"        # claps and other s
 SYNC_BOUNCES = RESULTS / "task2" / "sync_bounces.csv"        # ball bounces found in the images (check of the sync)
 VIDEO_INVENTORY = RESULTS / "task2" / "video_inventory.csv"  # measured properties of the raw videos
 SYNC_CHECK = RESULTS / "task2" / "sync_check"                # images to check the synchronization by eye
+LANDING_MEASUREMENTS = RESULTS / "task2" / "landing_measurements.csv"   # how every landing point was measured
 
 # Cameras 1 and 2 track the ball; their frames are the image data set.
 CAMERAS = (1, 2)
@@ -130,6 +131,14 @@ def landing_check_path(trajectory: int, index: int, ext: str = "png") -> Path:
         raise ValueError("trajectory starts at 1, index at 0")
     name = f"traj{trajectory:03d}_{LANDING_CAMERA}_{index:04d}.{ext}"
     return LANDING_CHECK / f"traj{trajectory:03d}" / name
+
+
+def landing_point_image(trajectory: int) -> Path:
+    """Landing camera image with the measured landing point drawn in:
+    data/landing_check/traj012/traj012_landing_point.png"""
+    if trajectory < 1:
+        raise ValueError("trajectory starts at 1")
+    return LANDING_CHECK / f"traj{trajectory:03d}" / f"traj{trajectory:03d}_{LANDING_CAMERA}_point.png"
 
 
 def frames_zip_path(trajectory: int) -> Path:
