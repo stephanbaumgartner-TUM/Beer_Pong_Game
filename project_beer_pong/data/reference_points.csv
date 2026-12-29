@@ -1,0 +1,18 @@
+point,x_cm,y_cm,z_cm,note
+M,0,0,0,origin: centre of the target sheet and of the 60 x 60 cm chessboard
+M1,25,-204,0,point marker back right
+M2,-25,-204,0,point marker back left
+M3,25,-149,0,point marker middle right
+M4,-25,-149,0,point marker middle left
+aruco_0,-22.5,-47.5,0,centre of marker (DICT_4X4_50; 15 x 15 cm)
+aruco_1,0,-47.5,0,centre of marker (DICT_4X4_50; 15 x 15 cm)
+aruco_2,22.5,-47.5,0,centre of marker (DICT_4X4_50; 15 x 15 cm)
+aruco_3,-22.5,-67.5,0,centre of marker (DICT_4X4_50; 15 x 15 cm)
+aruco_4,0,-67.5,0,centre of marker (DICT_4X4_50; 15 x 15 cm)
+aruco_5,22.5,-67.5,0,centre of marker (DICT_4X4_50; 15 x 15 cm)
+table_front_left,-30,32,0,table corner
+table_front_right,30,32,0,table corner
+table_back_left,-30,-209,0,table corner
+table_back_right,30,-209,0,table corner
+cam1,-100,-113,147,GoPro position during the throws (tape measure; table is 71 cm above the floor)
+cam2,40,110,93,DJI position during the throws (tape measure; table is 71 cm above the floor)

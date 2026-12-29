@@ -232,6 +232,7 @@ project_beer_pong/data/frames/**
 project_beer_pong/data/calibration/**
 project_beer_pong/data/task8_testsets/**
 project_beer_pong/models/**
+project_beer_pong/results/task4/calibration_frames/
 !project_beer_pong/data/**/
 !project_beer_pong/**/.gitkeep
 !project_beer_pong/**/README.md

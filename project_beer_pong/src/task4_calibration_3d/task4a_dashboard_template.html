@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<!--
+Purpose : layout of the calibration dashboard; __DATA__ is replaced with the results as JSON.
+Subtask : 4a
+Used by : task4a_build_calibration_dashboard.py (do not open this template directly)
+-->
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kalibrier-Frames, Aufgabe 4a</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink2: #666666; --line: #e7e7e7;
+  --blue: #257de0; --active: #f47230; --mute: #b4b4b4; --warn: #fbb315; --warnbg: #fff8e6;
+  --h1: #b6d5f8; --h2: #84b9f3; --h3: #338ced; --h4: #2370cd; --h5: #0e3d7e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c; --line: #303030;
+    --blue: #338ced; --active: #e76624; --mute: #6a6a6a; --warnbg: #2a2413;
+    --h1: #0e3d7e; --h2: #1757ac; --h3: #2370cd; --h4: #519ced; --h5: #9dc8f7;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.55 system-ui, "Segoe UI", sans-serif; }
+main { max-width: 1160px; margin: 0 auto; padding: 32px 20px 64px; }
+h1 { font-size: 28px; line-height: 1.25; margin: 0 0 8px; text-wrap: balance; }
+h2 { font-size: 20px; margin: 0 0 4px; }
+p { margin: 0 0 12px; max-width: 72ch; }
+.sub { color: var(--ink2); font-size: 14px; }
+section { margin-top: 36px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+.warn { background: var(--warnbg); border: 1px solid var(--warn); border-radius: 10px; padding: 14px 18px; margin-top: 20px; }
+.warn p:last-child { margin-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+th:first-child, td:first-child { text-align: left; }
+th { font-weight: 600; font-size: 14px; color: var(--ink2); }
+tr:last-child td { border-bottom: 0; }
+.scroll { overflow-x: auto; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; position: sticky; top: 0; z-index: 2;
+       background: var(--page); padding: 12px 0; }
+button { font: inherit; color: inherit; cursor: pointer; }
+.pill { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 7px 14px; min-height: 40px; }
+.pill[aria-pressed="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--active); outline-offset: 2px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+@media (max-width: 820px) { .two { grid-template-columns: minmax(0, 1fr); } }
+svg { display: block; width: 100%; height: auto; }
+#zeit { min-width: 680px; }
+svg text { fill: var(--ink2); font-size: 13px; font-family: inherit; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; color: var(--ink2); margin-top: 10px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 14px; height: 14px; border-radius: 3px; display: inline-block; }
+.dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; }
+.photo { position: relative; aspect-ratio: 16 / 9; }
+.photo img, .photo svg { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 6px; }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; margin: 14px 0 0; }
+.facts dt { color: var(--ink2); }
+.facts dd { margin: 0; }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.thumb { padding: 0; border: 0; background: none; text-align: left; border-radius: 6px; }
+.thumb img { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 6px; border: 3px solid transparent; }
+.thumb[aria-pressed="true"] img { border-color: var(--active); }
+.thumb small { display: block; color: var(--ink2); line-height: 1.35; padding: 4px 3px 0; }
+.thumb b { color: var(--ink); font-weight: 600; }
+ol { margin: 8px 0 0; padding-left: 22px; }
+li { margin-bottom: 8px; max-width: 72ch; }
+a { color: var(--blue); }
+#tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--surface); font-size: 13px; line-height: 1.4;
+       padding: 6px 10px; border-radius: 6px; opacity: 0; max-width: 240px; z-index: 5; }
+.tablebox { max-height: 340px; overflow: auto; margin-top: 10px; }
+summary { cursor: pointer; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="titel"></h1>
+    <p class="sub">Beer Pong, Aufgabe 4a: Vorbereitung der Kamerakalibrierung nach Zhang. Die Kalibrierung selbst ist hier noch nicht enthalten.</p>
+  </header>
+  <div class="warn" id="hinweis" hidden></div>
+
+  <section class="card">
+    <h2>Vom Video zu den Frames</h2>
+    <div class="scroll"><table id="trichter"></table></div>
+    <p class="sub" style="margin:12px 0 0">Bildfläche: Anteil der 16 × 9 Bildfelder, deren Mitte in mindestens einem gewählten Frame auf dem Schachbrett liegt.</p>
+  </section>
+
+  <section id="detail">
+    <div class="bar" role="group" aria-label="Kamera wählen">
+      <button class="pill" data-kamera="1">Kamera 1</button>
+      <button class="pill" data-kamera="2">Kamera 2</button>
+      <span style="flex:1"></span>
+      <button class="pill" id="vor" aria-label="Vorheriger Frame">←</button>
+      <button class="pill" id="nach" aria-label="Nächster Frame">→</button>
+    </div>
+    <div class="two">
+      <div class="card">
+        <h2>Wo lag das Brett im Bild?</h2>
+        <p class="sub">Die Farbe zeigt, in wie vielen Frames das Brett an dieser Stelle lag. Orange: der gerade angezeigte Frame.</p>
+        <svg id="karte" role="img"></svg>
+        <div class="legend" id="kartenlegende"></div>
+      </div>
+      <div class="card">
+        <h2 id="frametitel"></h2>
+        <p class="sub" id="framegrund"></p>
+        <div class="photo"><img id="foto" alt=""><svg id="fotoecken" aria-hidden="true"></svg></div>
+        <dl class="facts" id="fakten"></dl>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Schärfe über die Zeit</h2>
+    <p class="sub">Ein Punkt je eingelesenem Frame. Der Wert ist die Varianz des Laplace-Operators über das ganze Bild; er sinkt bei Unschärfe, aber auch bei wenig Licht. Blaue Punkte lassen sich anklicken.</p>
+    <div class="scroll"><svg id="zeit" role="img"></svg></div>
+    <div class="legend">
+      <span><i class="dot" style="background:var(--blue)"></i>ausgewählt</span>
+      <span><i class="dot" style="background:var(--mute)"></i>Raster gefunden, nicht ausgewählt</span>
+      <span><i class="dot" style="border:2px solid var(--mute)"></i>kein vollständiges Raster</span>
+    </div>
+    <details style="margin-top:12px"><summary>Werte als Tabelle</summary><div class="tablebox"><table id="werte"></table></div></details>
+  </section>
+
+  <section>
+    <h2>Alle gewählten Frames</h2>
+    <p class="sub">Ein Klick zeigt den Frame oben mit seinen Eckpunkten und seiner Lage im Bild.</p>
+    <div class="gallery" id="galerie"></div>
+  </section>
+
+  <section class="card">
+    <h2>So wählt das Skript aus</h2>
+    <ol id="ablauf"></ol>
+  </section>
+
+  <section class="card">
+    <h2>Begriffe</h2>
+    <dl class="facts">
+      <dt>Innere Ecken</dt><dd>Punkte, an denen sich vier Felder berühren. Das Brett mit 12 × 12 Feldern hat 11 × 11 = 121 davon.</dd>
+      <dt>Neigung</dt><dd>Winkel, unter dem die Kamera auf das Brett blickt; 0° heißt senkrecht von oben. Grob geschätzt, weil die Brennweite erst die Kalibrierung liefert.</dd>
+      <dt>Kantenbreite</dt><dd>Wie viele Pixel der Übergang von Schwarz nach Weiß braucht. OpenCV empfiehlt für Kalibrierbilder weniger als etwa 3 px.</dd>
+      <dt>Bildfläche</dt><dd>Die Verzeichnung des Objektivs ist am Rand am stärksten. Dort lässt sie sich nur bestimmen, wenn auch dort Eckpunkte liegen.</dd>
+    </dl>
+  </section>
+</main>
+<div id="tip" role="status"></div>
+<script type="application/json" id="daten">__DATA__</script>
+<script>
+const D = JSON.parse(document.getElementById('daten').textContent);
+const $ = id => document.getElementById(id);
+const zahl = (x, n = 0) => x.toLocaleString('de-DE', {minimumFractionDigits: n, maximumFractionDigits: n});
+const NS = 'http://www.w3.org/2000/svg';
+const el = (tag, attr, text) => { const e = document.createElementNS(NS, tag);
+  for (const k in attr) e.setAttribute(k, attr[k]); if (text != null) e.textContent = text; return e; };
+const [SP, ZE] = D.raster;
+let kam = '1', idx = 0;
+
+// --- abgeleitete Werte je Kamera ---
+for (const k in D.kameras) {
+  const K = D.kameras[k];
+  K.zaehler = Array.from({length: ZE}, (_, z) => Array.from({length: SP}, (_, s) => K.frames.reduce((n, f) => n + f.felder[z][s], 0)));
+  K.flaeche = K.zaehler.flat().filter(n => n > 0).length / (SP * ZE);
+  const p = K.frames.flatMap(f => f.ecken);
+  K.x = [Math.min(...p.map(q => q[0])), Math.max(...p.map(q => q[0]))];
+  K.y = [Math.min(...p.map(q => q[1])), Math.max(...p.map(q => q[1]))];
+  K.raster = K.gelesen.filter(r => r[2]).length;
+  K.scharf = K.gelesen.filter(r => r[2] && r[1] >= K.grenze).length;
+  const nach = key => [...K.frames].sort((a, b) => a[key] - b[key]);
+  const neig = nach('neigung'), gr = nach('groesse');
+  for (const f of K.frames) {
+    f.zeit = f.nr / K.fps;
+    const allein = f.felder.flatMap((r, z) => r.filter((v, s) => v && K.zaehler[z][s] === 1)).length;
+    const g = [];
+    if (allein) g.push(`deckt ${allein} ${allein > 1 ? 'Bildfelder' : 'Bildfeld'} als einziger Frame ab`);
+    if (f === neig[0]) g.push('steilster Blick von oben');
+    if (f === neig[neig.length - 1]) g.push('flachster Blick auf das Brett');
+    if (f === gr[0]) g.push('kleinstes Brett im Bild');
+    if (f === gr[gr.length - 1]) g.push('größtes Brett im Bild');
+    f.grund = g.length ? g.join(', ') : 'ergänzt Lage, Größe und Neigung der übrigen Frames';
+  }
+}
+const KS = Object.entries(D.kameras);
+const summe = KS.reduce((n, [, K]) => n + K.frames.length, 0);
+const luecke = KS.filter(([, K]) => K.x[1] < 0.85 * D.breite);
+$('titel').textContent = luecke.length
+  ? `${summe} scharfe Kalibrier-Frames, aber der rechte Bildrand fehlt`
+  : `${summe} Kalibrier-Frames aus beiden Kameras`;
+if (luecke.length) {
+  $('hinweis').hidden = false;
+  const p = document.createElement('p');
+  p.innerHTML = '<b>⚠ Achtung bei der Kalibrierung:</b> ' + luecke.map(([k, K]) =>
+    `Bei Kamera ${k} liegt rechts von x = ${Math.round(K.x[1])} px (von ${D.breite}) keine einzige Ecke`).join('. ') + '.';
+  const q = document.createElement('p');
+  q.textContent = 'Die Verzeichnung wird dort nur hochgerechnet. Abhilfe: je Kamera eine kurze Zusatzaufnahme mit gleichen Einstellungen, bei der das ganze Brett auch rechts, oben und in den Bildecken liegt.';
+  $('hinweis').append(p, q);
+}
+$('trichter').innerHTML = '<tr><th>Kamera</th><th>eingelesen</th><th>alle 121 Ecken</th><th>scharf genug</th><th>ausgewählt</th><th>Bildfläche</th><th>Neigung</th><th>Kantenbreite max.</th></tr>' +
+  KS.map(([k, K]) => { const n = K.frames.map(f => f.neigung);
+    return `<tr><td>Kamera ${k}</td><td>${K.gelesen.length}</td><td>${K.raster}</td><td>${K.scharf}</td><td><b>${K.frames.length}</b></td><td>${zahl(K.flaeche * 100)} %</td><td>${Math.min(...n)}–${Math.max(...n)}°</td><td>${zahl(Math.max(...K.frames.map(f => f.kante)), 1)} px</td></tr>`; }).join('');
+$('ablauf').innerHTML = [
+  `Jeder ${D.schritt}. Frame des Videos wird eingelesen, das sind etwa ${zahl(KS[0][1].fps / D.schritt)} Bilder je Sekunde.`,
+  `Die Schärfe wird gemessen. Die Untergrenze liegt bei ${KS.map(([k, K]) => `${zahl(K.grenze)} (Kamera ${k})`).join(' und ')}, weil die Kameras unterschiedlich hell aufnehmen.`,
+  'Das Raster wird zuerst auf dem halb so großen Bild gesucht, bei Misserfolg in voller Auflösung. Nur Frames mit allen 121 Ecken bleiben übrig.',
+  `Aus diesen Frames wird Schritt für Schritt immer der gewählt, der am meisten neue Bildfläche und die größte Abwechslung in Lage, Größe und Neigung bringt. Zwischen zwei Frames liegen mindestens ${zahl(D.abstand, 1)} s.`
+].map(t => `<li>${t}</li>`).join('');
+
+// --- Tooltip ---
+const tip = $('tip');
+function zeigeTip(e, text) { tip.textContent = text; tip.style.opacity = 1;
+  const r = tip.getBoundingClientRect();
+  tip.style.left = Math.min(e.clientX + 14, innerWidth - r.width - 8) + 'px';
+  tip.style.top = Math.max(8, e.clientY - r.height - 12) + 'px'; }
+const mitTip = (node, text) => { node.addEventListener('pointermove', e => zeigeTip(e, text));
+  node.addEventListener('pointerleave', () => tip.style.opacity = 0); return node; };
+
+// --- Karte ---
+const STUFEN = [[1, 2], [3, 5], [6, 9], [10, 14], [15, 99]];
+const stufe = n => n ? `var(--h${STUFEN.findIndex(([a, b]) => n >= a && n <= b) + 1})` : 'var(--surface)';
+$('kartenlegende').innerHTML = '<span><i class="sw" style="border:1px solid var(--mute)"></i>kein Frame</span>' +
+  STUFEN.map(([a, b], i) => `<span><i class="sw" style="background:var(--h${i + 1})"></i>${b === 99 ? 'ab ' + a : a + '–' + b}</span>`).join('');
+function karte() {
+  const K = D.kameras[kam], f = K.frames[idx], s = $('karte'), w = D.breite / SP, h = D.hoehe / ZE;
+  s.setAttribute('viewBox', `-4 -4 ${D.breite + 8} ${D.hoehe + 8}`);
+  s.setAttribute('aria-label', `Bildabdeckung Kamera ${kam}: ${zahl(K.flaeche * 100)} Prozent der Bildfläche`);
+  s.replaceChildren(el('rect', {x: 0, y: 0, width: D.breite, height: D.hoehe, fill: 'var(--surface)'}));
+  K.zaehler.forEach((r, z) => r.forEach((n, c) => s.append(mitTip(
+    el('rect', {x: c * w + 3, y: z * h + 3, width: w - 6, height: h - 6, rx: 6, fill: stufe(n), stroke: n ? 'none' : 'var(--line)', 'stroke-width': 2}),
+    n ? `Brett in ${n} von ${K.frames.length} Frames` : 'Hier liegt in keinem Frame das Brett'))));
+  const pts = f.umriss.map(p => p.join(',')).join(' ');
+  s.append(el('polygon', {points: pts, fill: 'none', stroke: 'var(--surface)', 'stroke-width': 16, 'stroke-linejoin': 'round', 'pointer-events': 'none'}),
+           el('polygon', {points: pts, fill: 'none', stroke: 'var(--active)', 'stroke-width': 8, 'stroke-linejoin': 'round', 'pointer-events': 'none'}),
+           el('rect', {x: 0, y: 0, width: D.breite, height: D.hoehe, fill: 'none', stroke: 'var(--mute)', 'stroke-width': 3, 'pointer-events': 'none'}));
+}
+
+// --- Frame ---
+function frame() {
+  const K = D.kameras[kam], f = K.frames[idx];
+  $('frametitel').textContent = `Frame ${f.nr} bei ${zahl(f.zeit, 1)} s`;
+  $('framegrund').textContent = 'Beitrag: ' + f.grund + '.';
+  $('foto').src = f.bild; $('foto').alt = `Kamera ${kam}, Frame ${f.nr}`;
+  const s = $('fotoecken'); s.setAttribute('viewBox', `0 0 ${D.breite} ${D.hoehe}`);
+  s.replaceChildren(...f.ecken.map(p => el('circle', {cx: p[0], cy: p[1], r: 7, fill: 'var(--active)'})));
+  $('fakten').innerHTML = `<dt>Neigung</dt><dd>etwa ${f.neigung}°</dd><dt>Brettgröße</dt><dd>${f.groesse} % der Bildbreite</dd>` +
+    `<dt>Kantenbreite</dt><dd>${zahl(f.kante, 2)} px</dd><dt>Original</dt><dd><a href="${f.datei}" target="_blank">PNG in voller Größe öffnen</a>${f.aufgehellt ? ' (Vorschau hier aufgehellt)' : ''}</dd>`;
+}
+
+// --- Zeitverlauf ---
+function zeit() {
+  const K = D.kameras[kam], s = $('zeit'), W = 1080, H = 280, L = 48, R = 12, T = 16, B = 40;
+  const ende = K.gelesen.at(-1)[0] / K.fps, max = Math.max(...K.gelesen.map(r => r[1]));
+  const st = max > 300 ? 100 : 50, top = Math.ceil(max / st) * st;
+  const X = t => L + t / ende * (W - L - R), Y = v => H - B - v / top * (H - T - B);
+  s.setAttribute('viewBox', `0 0 ${W} ${H}`); s.setAttribute('aria-label', `Schärfe über die Zeit, Kamera ${kam}`); s.replaceChildren();
+  for (let v = 0; v <= top; v += st) s.append(el('line', {x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: 'var(--line)'}), el('text', {x: L - 8, y: Y(v) + 4, 'text-anchor': 'end'}, v));
+  for (let t = 0; t <= ende; t += 5) s.append(el('text', {x: X(t), y: H - B + 18, 'text-anchor': 'middle'}, t));
+  s.append(el('text', {x: W - R, y: H - 4, 'text-anchor': 'end'}, 'Zeit im Video in Sekunden'));
+  s.append(el('line', {x1: L, x2: W - R, y1: Y(K.grenze), y2: Y(K.grenze), stroke: 'var(--ink2)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4'}),
+           el('text', {x: L + 6, y: Y(K.grenze) + 16}, `Untergrenze ${zahl(K.grenze)}`));
+  const aktiv = K.frames[idx].nr;
+  for (const r of [...K.gelesen].sort((a, b) => a[3] - b[3])) {
+    const [nr, v, ras, sel] = r, x = X(nr / K.fps), y = Y(v);
+    if (nr === aktiv) s.append(el('circle', {cx: x, cy: y, r: 9, fill: 'none', stroke: 'var(--active)', 'stroke-width': 3}));
+    s.append(el('circle', {cx: x, cy: y, r: sel ? 5 : 3.5, fill: sel ? 'var(--blue)' : ras ? 'var(--mute)' : 'var(--surface)', stroke: sel ? 'var(--surface)' : 'var(--mute)', 'stroke-width': 1.5}));
+    const ziel = mitTip(el('circle', {cx: x, cy: y, r: 10, fill: 'transparent'}),
+      `Frame ${nr}, ${zahl(nr / K.fps, 1)} s, Schärfe ${zahl(v)}: ${sel ? 'ausgewählt' : ras ? 'Raster gefunden' : 'kein vollständiges Raster'}`);
+    if (sel) { ziel.style.cursor = 'pointer'; ziel.addEventListener('click', () => waehle(K.frames.findIndex(f => f.nr === nr))); }
+    s.append(ziel);
+  }
+}
+function tabelle() {
+  const K = D.kameras[kam];
+  $('werte').innerHTML = '<tr><th>Frame</th><th>Zeit in s</th><th>Schärfe</th><th>Raster</th><th>ausgewählt</th></tr>' +
+    K.gelesen.map(([n, v, r, a]) => `<tr><td>${n}</td><td>${zahl(n / K.fps, 1)}</td><td>${zahl(v, 1)}</td><td>${r ? 'ja' : 'nein'}</td><td>${a ? 'ja' : 'nein'}</td></tr>`).join('');
+}
+function galerie() {
+  $('galerie').replaceChildren(...D.kameras[kam].frames.map((f, i) => {
+    const b = document.createElement('button'); b.className = 'thumb';
+    b.innerHTML = `<img src="${f.bild}" alt=""><small><b>Frame ${f.nr}</b><br>${zahl(f.zeit, 1)} s, Neigung ${f.neigung}°</small>`;
+    b.addEventListener('click', () => { waehle(i); $('detail').scrollIntoView(); }); return b; }));
+}
+function waehle(i) {
+  const n = D.kameras[kam].frames.length; idx = (i + n) % n; karte(); frame(); zeit();
+  [...$('galerie').children].forEach((b, j) => b.setAttribute('aria-pressed', j === idx));
+}
+function kamera(k) {
+  kam = k; document.querySelectorAll('[data-kamera]').forEach(b => b.setAttribute('aria-pressed', b.dataset.kamera === k));
+  galerie(); tabelle(); waehle(0);
+}
+document.querySelectorAll('[data-kamera]').forEach(b => b.addEventListener('click', () => kamera(b.dataset.kamera)));
+$('vor').addEventListener('click', () => waehle(idx - 1));
+$('nach').addEventListener('click', () => waehle(idx + 1));
+kamera('1');
+</script>
+</body>
+</html>
