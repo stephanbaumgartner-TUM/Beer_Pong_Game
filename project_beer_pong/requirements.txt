@@ -3,3 +3,4 @@
 # Installation: pip install -r requirements.txt
 numpy==2.0.1
 opencv-python==4.14.0.94
+matplotlib==3.10.7

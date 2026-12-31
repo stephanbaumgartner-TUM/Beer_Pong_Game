@@ -3,6 +3,8 @@
 Stand: 31.12.2026. Fertig sind die inneren Kameraparameter (Brennweite, Bildhauptpunkt, Verzeichnung)
 und die äußeren (Lage und Blickrichtung der Kameras, für jeden der 41 Würfe).
 
+Alle Parameter als Liste und Grafik: `task4a_zusammenfassung.md`.
+
 ## Ergebnis
 
 | | cam1 (GoPro HERO9) | cam2 (DJI Osmo Action 5 Pro) |
@@ -165,9 +167,10 @@ python -m src.task4_calibration_3d.task4a_extract_calibration_frames
 python -m src.task4_calibration_3d.task4a_build_calibration_dashboard
 python -m src.task4_calibration_3d.task4a_calibrate_cameras
 python -m src.task4_calibration_3d.task4a_estimate_camera_poses
+python -m src.task4_calibration_3d.task4a_plot_camera_parameters
 ```
 
-Liegen die Wurfbilder nicht in `data/frames/`, bekommt das letzte Skript den Ordner mit `--frames "Pfad/zu/frames"`.
+Liegen die Wurfbilder nicht in `data/frames/`, bekommt `task4a_estimate_camera_poses` den Ordner mit `--frames "Pfad/zu/frames"`.
 Vorhandene Ergebnisse ersetzen alle Skripte außer dem Dashboard nur mit `--overwrite`.
 
 ## Nächster Schritt
