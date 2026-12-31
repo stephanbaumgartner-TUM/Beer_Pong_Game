@@ -11,7 +11,8 @@ Je Teilaufgabe: Kernaussage, Zahlen mit Einheit, verwendete Abbildung (Dateiname
 - cam2 hat sich während der Session langsam gedreht (bis 24 px im Bild), deshalb eine Pose je Wurf statt einer für alle
 - Prüfung an 16 gemessenen Landepunkten: Abstand im Median 0,5 cm
 - Maßband: Kamerapositionen nur grob gemessen, da Hilfsmittel für rechte Winkel fehlten; Abweichung zur Rechnung bis 12 cm (cam1 in y)
-- Offen: Landepunkt von Wurf 40 prüfen (gemessen y = −12,7 cm, Kameras zeigen etwa −19 cm)
+- Landepunkt von Wurf 40 ist falsch gemessen (y = −12,7 cm statt etwa −19 cm, von Hand bestätigt); offen: CSV korrigieren
+- Alle anderen 40 Landepunkte passen auf höchstens 1,2 cm zur Flugbahn aus beiden Kameras
 - Auffälligkeiten mit Zahlen: `task4a_vorgehen.md`, Abschnitt „Auffälligkeiten“
 - Abbildungen: `task4a_cam1_pose_check.png`, `task4a_cam2_pose_check.png`; Ablauf: `task4a_vorgehen.md`
 

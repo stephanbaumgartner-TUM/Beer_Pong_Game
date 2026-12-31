@@ -125,9 +125,13 @@ Gemessen an der Lage des Blatts im Bild, verglichen mit Wurf 1 (waagerecht, Spal
 - **Folge:** Für cam2 gilt eine Pose nur für ihren Wurf. Mit der Pose von Wurf 1 für alle wächst der Fehler der Landepunkte
   im Median von 0,5 auf 1,5 cm. Bei jeder 3D-Rechnung muss deshalb die Pose des passenden Wurfs verwendet werden.
 
-### 2. Landepunkt von Wurf 40 ist vermutlich falsch gemessen
-Beide Kameras zeigen den Aufprall bei y ≈ −19 cm, in `landing_positions.csv` steht −12,7 cm. Der Wert wurde nicht geändert
-und sollte von Hand geprüft werden.
+### 2. Landepunkt von Wurf 40 ist falsch gemessen (bestätigt)
+In `landing_positions.csv` steht y = −12,7 cm. Beide Kameras zeigen den Aufprall bei x ≈ −13,0 cm und y ≈ −18,9 cm.
+Die Prüfung von Hand am 31.12.2026 bestätigt y ≈ −19 cm. Die CSV ist noch nicht korrigiert.
+
+Danach wurden alle 41 Landepunkte mit der Flugbahn aus beiden Kameras verglichen (Labels der letzten 22 Bilder, Fall bis zur
+Ballmitte bei z = 2 cm). Wurf 40 ist der einzige Ausreißer: Der Abstand beträgt im Median 0,65 cm und bei allen anderen
+Würfen höchstens 1,2 cm.
 
 ### 3. Maßbandwerte der Kameras weichen bis zu 12 cm ab
 Siehe „Hinweis für das Protokoll“.
